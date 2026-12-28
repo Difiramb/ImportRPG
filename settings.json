@@ -10,8 +10,22 @@
     "attack": "mouse_right",
     "skill1": "q",
     "skill2": "e",
-    "skill3": "r",
+    "skill3": "",
     "save": "f5",
-    "ui_toggle": "tab"
-  }
+    "ui_toggle": "tab",
+    "roll": "space",
+    "sprint": "left shift",
+    "toggle_mode": "left ctrl",
+    "quick_weapon": "q",
+    "quick_potion": "e"
+  },
+  "stamina_max": 100.0,
+  "stamina_regen": 20.0,
+  "stamina_exhausted_regen_mult": 0.33,
+  "stamina_exhaustion_threshold": 20.0,
+  "sprint_cost": 15.0,
+  "roll_cost": 20.0,
+  "roll_distance": 200.0,
+  "roll_speed": 600.0,
+  "roll_duration": 0.3
 }

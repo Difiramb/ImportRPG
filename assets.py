@@ -28,10 +28,10 @@ def get_font(size, bold=False):
 #  Внешность игрока
 # ---------------------------------------------------------------------------
 _player_appearance = {
-    'hair': (212, 178, 108),     # блонд (как на фото)
-    'eyes': (74, 132, 198),      # голубые
-    'clothes': (46, 82, 152),    # синяя одежда
-    'shoes': (58, 42, 36),       # коричневые ботинки
+    'hair': (212, 178, 108),
+    'eyes': (74, 132, 198),
+    'clothes': (46, 82, 152),
+    'shoes': (58, 42, 36),
 }
 
 
@@ -73,7 +73,6 @@ def _mix(a, b, t):
 
 # ---------------------------------------------------------------------------
 #  ИГРОК (56x64) — 4 направления, idle/walk(1,2)/attack
-#  Выбритые бока + объём сверху, борода-щетина, белый халат поверх одежды
 # ---------------------------------------------------------------------------
 def _make_player(direction='down', frame=0, state='idle', app=None):
     app = app or _player_appearance
@@ -126,16 +125,29 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
     gold = (218, 178, 88)
     pants = _mix(clothes_d, (22, 22, 32), 0.55)
 
-    # Плащ-халат позади тела
+    # -----------------------------------------------------------------------
+    # Плащ-халат ПОЗАДИ тела — только для down/left/right.
+    # Для 'up' плащ рисуется позже, ПОВЕРХ спины (см. ниже).
+    # -----------------------------------------------------------------------
     if direction == 'down':
-        pygame.draw.polygon(surf, coat_sh, [(12, 24 + bob), (8, 52 + bob), (22, 50 + bob), (20, 26 + bob)])
-        pygame.draw.polygon(surf, coat_sh, [(44, 24 + bob), (48, 52 + bob), (34, 50 + bob), (36, 26 + bob)])
+        pygame.draw.polygon(surf, coat_sh,
+                            [(12, 24 + bob), (8, 52 + bob),
+                             (22, 50 + bob), (20, 26 + bob)])
+        pygame.draw.polygon(surf, coat_sh,
+                            [(44, 24 + bob), (48, 52 + bob),
+                             (34, 50 + bob), (36, 26 + bob)])
     elif direction == 'left':
-        pygame.draw.polygon(surf, coat_sh, [(28 + lx, 20 + bob + ly), (46 + lx, 24 + bob + ly),
-                                            (46 + lx, 50 + bob + ly), (26 + lx, 48 + bob + ly)])
+        pygame.draw.polygon(surf, coat_sh,
+                            [(28 + lx, 20 + bob + ly),
+                             (46 + lx, 24 + bob + ly),
+                             (46 + lx, 50 + bob + ly),
+                             (26 + lx, 48 + bob + ly)])
     elif direction == 'right':
-        pygame.draw.polygon(surf, coat_sh, [(28 + lx, 20 + bob + ly), (10 + lx, 24 + bob + ly),
-                                            (10 + lx, 50 + bob + ly), (30 + lx, 48 + bob + ly)])
+        pygame.draw.polygon(surf, coat_sh,
+                            [(28 + lx, 20 + bob + ly),
+                             (10 + lx, 24 + bob + ly),
+                             (10 + lx, 50 + bob + ly),
+                             (30 + lx, 48 + bob + ly)])
 
     # Ноги
     if direction in ('down', 'up'):
@@ -152,10 +164,14 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
                 l_leg_y += 1
         pygame.draw.rect(surf, pants, (l_leg_x, l_leg_y, 8, 10))
         pygame.draw.rect(surf, pants, (r_leg_x, r_leg_y, 8, 10))
-        pygame.draw.rect(surf, shoes, (l_leg_x, l_leg_y + 9, 8, 5), border_radius=2)
-        pygame.draw.rect(surf, shoes, (r_leg_x, r_leg_y + 9, 8, 5), border_radius=2)
-        pygame.draw.line(surf, shoes_d, (l_leg_x, l_leg_y + 13), (l_leg_x + 7, l_leg_y + 13), 1)
-        pygame.draw.line(surf, shoes_d, (r_leg_x, r_leg_y + 13), (r_leg_x + 7, r_leg_y + 13), 1)
+        pygame.draw.rect(surf, shoes, (l_leg_x, l_leg_y + 9, 8, 5),
+                         border_radius=2)
+        pygame.draw.rect(surf, shoes, (r_leg_x, r_leg_y + 9, 8, 5),
+                         border_radius=2)
+        pygame.draw.line(surf, shoes_d, (l_leg_x, l_leg_y + 13),
+                         (l_leg_x + 7, l_leg_y + 13), 1)
+        pygame.draw.line(surf, shoes_d, (r_leg_x, r_leg_y + 13),
+                         (r_leg_x + 7, r_leg_y + 13), 1)
     else:
         l_x = 23 + lx
         r_x = 28 + lx
@@ -179,7 +195,8 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
     pygame.draw.rect(surf, clothes_hl, (tx + 3, ty + 3, 8, 16), border_radius=2)
 
     if direction == 'down':
-        pygame.draw.polygon(surf, skin, [(tx + 8, ty), (tx + 16, ty), (tx + 12, ty + 8)])
+        pygame.draw.polygon(surf, skin,
+                            [(tx + 8, ty), (tx + 16, ty), (tx + 12, ty + 8)])
 
     pygame.draw.rect(surf, coat, (tx - 1, ty + 1, 7, 23), border_radius=3)
     pygame.draw.rect(surf, coat, (tx + 18, ty + 1, 7, 23), border_radius=3)
@@ -189,29 +206,75 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
     pygame.draw.rect(surf, leather, (tx, ty + 17, 24, 4))
     pygame.draw.rect(surf, gold, (tx + 10, ty + 17, 5, 4))
 
+    # -----------------------------------------------------------------------
+    # UP: халат на спине + ПЛАЩ ПОВЕРХ халата
+    # -----------------------------------------------------------------------
     if direction == 'up':
+        # 1) Халат на спине (светлый)
         pygame.draw.rect(surf, coat, (tx - 1, ty + 1, 26, 22), border_radius=4)
         pygame.draw.line(surf, coat_sh, (tx + 6, ty + 3), (tx + 6, ty + 22), 2)
         pygame.draw.line(surf, coat_d, (tx + 12, ty + 2), (tx + 12, ty + 22), 1)
         pygame.draw.line(surf, coat_sh, (tx + 19, ty + 3), (tx + 19, ty + 22), 2)
         pygame.draw.line(surf, coat_d, (tx, ty + 21), (tx + 24, ty + 21), 2)
 
+        # 2) ПЛАЩ ПОВЕРХ спины — рисуется ПОСЛЕ халата, поэтому виден
+        #    Широкий плащ: перекрывает спину от плеч до колен
+        cloak_color = coat_sh
+        cloak_dark = coat_d
+        # Левая половина плаща
+        pygame.draw.polygon(surf, cloak_color, [
+            (tx - 2, ty + 4),
+            (tx + 6, ty + 2),
+            (tx + 12, ty + 26),
+            (tx - 4, ty + 26),
+        ])
+        # Правая половина плаща
+        pygame.draw.polygon(surf, cloak_color, [
+            (tx + 18, ty + 2),
+            (tx + 26, ty + 4),
+            (tx + 28, ty + 26),
+            (tx + 12, ty + 26),
+        ])
+        # Верхняя часть плаща (воротник на плечах)
+        pygame.draw.polygon(surf, cloak_color, [
+            (tx - 2, ty + 4),
+            (tx + 26, ty + 4),
+            (tx + 24, ty + 8),
+            (tx, ty + 8),
+        ])
+        # Складки плаща (тёмные линии)
+        pygame.draw.line(surf, cloak_dark,
+                         (tx + 8, ty + 8), (tx + 6, ty + 25), 1)
+        pygame.draw.line(surf, cloak_dark,
+                         (tx + 16, ty + 8), (tx + 18, ty + 25), 1)
+        pygame.draw.line(surf, cloak_dark,
+                         (tx + 12, ty + 8), (tx + 12, ty + 25), 2)
+        # Блик по центру плаща (объём)
+        pygame.draw.line(surf, _lighten(cloak_color, 0.25),
+                         (tx + 11, ty + 8), (tx + 11, ty + 22), 1)
+
     # Руки
     arm = 0
     if walking:
         arm = -2 if frame == 1 else 2
     if direction in ('down', 'up'):
-        pygame.draw.rect(surf, coat, (tx - 5, ty + 3 + arm, 6, 16), border_radius=3)
-        pygame.draw.rect(surf, coat, (tx + 23, ty + 3 - arm, 6, 16), border_radius=3)
+        pygame.draw.rect(surf, coat, (tx - 5, ty + 3 + arm, 6, 16),
+                         border_radius=3)
+        pygame.draw.rect(surf, coat, (tx + 23, ty + 3 - arm, 6, 16),
+                         border_radius=3)
         pygame.draw.circle(surf, skin, (tx - 2, ty + 19 + arm), 3)
         pygame.draw.circle(surf, skin, (tx + 26, ty + 19 - arm), 3)
     elif direction == 'left':
-        pygame.draw.rect(surf, coat_sh, (tx + 19, ty + 4 - arm, 6, 15), border_radius=3)
-        pygame.draw.rect(surf, coat, (tx - 4, ty + 4 + arm, 7, 16), border_radius=3)
+        pygame.draw.rect(surf, coat_sh, (tx + 19, ty + 4 - arm, 6, 15),
+                         border_radius=3)
+        pygame.draw.rect(surf, coat, (tx - 4, ty + 4 + arm, 7, 16),
+                         border_radius=3)
         pygame.draw.circle(surf, skin, (tx - 1, ty + 20 + arm), 3)
     else:
-        pygame.draw.rect(surf, coat_sh, (tx - 1, ty + 4 - arm, 6, 15), border_radius=3)
-        pygame.draw.rect(surf, coat, (tx + 21, ty + 4 + arm, 7, 16), border_radius=3)
+        pygame.draw.rect(surf, coat_sh, (tx - 1, ty + 4 - arm, 6, 15),
+                         border_radius=3)
+        pygame.draw.rect(surf, coat, (tx + 21, ty + 4 + arm, 7, 16),
+                         border_radius=3)
         pygame.draw.circle(surf, skin, (tx + 25, ty + 20 + arm), 3)
 
     # Голова
@@ -224,7 +287,8 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
         pygame.draw.circle(surf, skin_sh, (hx + 21, hy + 8), 3)
         pygame.draw.ellipse(surf, stubble, (hx + 1, hy + 10, 18, 7))
         pygame.draw.ellipse(surf, skin, (hx + 3, hy + 4, 14, 9))
-        pygame.draw.line(surf, _shade(stubble, 0.75), (hx + 8, hy + 14), (hx + 12, hy + 14), 1)
+        pygame.draw.line(surf, _shade(stubble, 0.75),
+                         (hx + 8, hy + 14), (hx + 12, hy + 14), 1)
         pygame.draw.line(surf, hair_d, (hx + 4, hy + 6), (hx + 8, hy + 6), 2)
         pygame.draw.line(surf, hair_d, (hx + 12, hy + 6), (hx + 16, hy + 6), 2)
         pygame.draw.rect(surf, (250, 250, 250), (hx + 5, hy + 8, 4, 3))
@@ -238,8 +302,10 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
         pygame.draw.rect(surf, hair_d, (hx + 18, hy + 1, 3, 9), border_radius=1)
         pygame.draw.ellipse(surf, hair, (hx + 1, hy - 4, 18, 9))
         pygame.draw.ellipse(surf, hair_hl, (hx + 4, hy - 4, 10, 4))
-        pygame.draw.polygon(surf, hair, [(hx + 3, hy - 2), (hx + 5, hy - 6), (hx + 9, hy - 3)])
-        pygame.draw.polygon(surf, hair, [(hx + 9, hy - 3), (hx + 12, hy - 7), (hx + 15, hy - 3)])
+        pygame.draw.polygon(surf, hair,
+                            [(hx + 3, hy - 2), (hx + 5, hy - 6), (hx + 9, hy - 3)])
+        pygame.draw.polygon(surf, hair,
+                            [(hx + 9, hy - 3), (hx + 12, hy - 7), (hx + 15, hy - 3)])
         pygame.draw.line(surf, hair_hl, (hx + 6, hy - 4), (hx + 13, hy - 5), 1)
 
     elif direction == 'up':
@@ -258,7 +324,8 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
         pygame.draw.circle(surf, skin_sh, (hx + 12, hy + 8), 3)
         pygame.draw.ellipse(surf, stubble, (hx - 2, hy + 10, 13, 6))
         pygame.draw.ellipse(surf, skin, (hx, hy + 4, 11, 8))
-        pygame.draw.polygon(surf, skin, [(hx - 5, hy + 8), (hx - 1, hy + 9), (hx - 1, hy + 12)])
+        pygame.draw.polygon(surf, skin,
+                            [(hx - 5, hy + 8), (hx - 1, hy + 9), (hx - 1, hy + 12)])
         pygame.draw.line(surf, hair_d, (hx, hy + 6), (hx + 4, hy + 6), 2)
         pygame.draw.rect(surf, (250, 250, 250), (hx + 1, hy + 8, 4, 3))
         pygame.draw.rect(surf, eyes, (hx + 1, hy + 8, 2, 3))
@@ -266,14 +333,17 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
         pygame.draw.rect(surf, hair_d, (hx + 9, hy + 1, 5, 9), border_radius=2)
         pygame.draw.ellipse(surf, hair, (hx - 3, hy - 4, 17, 9))
         pygame.draw.ellipse(surf, hair_hl, (hx + 1, hy - 4, 9, 4))
-        pygame.draw.polygon(surf, hair, [(hx - 2, hy - 1), (hx - 6, hy - 5), (hx, hy - 4)])
+        pygame.draw.polygon(surf, hair,
+                            [(hx - 2, hy - 1), (hx - 6, hy - 5), (hx, hy - 4)])
 
     else:  # right
         pygame.draw.ellipse(surf, skin, (hx + 6, hy, 16, 17))
         pygame.draw.circle(surf, skin_sh, (hx + 4, hy + 8), 3)
         pygame.draw.ellipse(surf, stubble, (hx + 5, hy + 10, 13, 6))
         pygame.draw.ellipse(surf, skin, (hx + 5, hy + 4, 11, 8))
-        pygame.draw.polygon(surf, skin, [(hx + 23, hy + 8), (hx + 19, hy + 9), (hx + 19, hy + 12)])
+        pygame.draw.polygon(surf, skin,
+                            [(hx + 23, hy + 8), (hx + 19, hy + 9),
+                             (hx + 19, hy + 12)])
         pygame.draw.line(surf, hair_d, (hx + 12, hy + 6), (hx + 16, hy + 6), 2)
         pygame.draw.rect(surf, (250, 250, 250), (hx + 11, hy + 8, 4, 3))
         pygame.draw.rect(surf, eyes, (hx + 13, hy + 8, 2, 3))
@@ -281,7 +351,9 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
         pygame.draw.rect(surf, hair_d, (hx + 2, hy + 1, 5, 9), border_radius=2)
         pygame.draw.ellipse(surf, hair, (hx + 2, hy - 4, 17, 9))
         pygame.draw.ellipse(surf, hair_hl, (hx + 6, hy - 4, 9, 4))
-        pygame.draw.polygon(surf, hair, [(hx + 18, hy - 1), (hx + 22, hy - 5), (hx + 16, hy - 4)])
+        pygame.draw.polygon(surf, hair,
+                            [(hx + 18, hy - 1), (hx + 22, hy - 5),
+                             (hx + 16, hy - 4)])
 
     return surf
 
@@ -322,10 +394,12 @@ def _make_skeleton(direction='down', frame=0, state='idle'):
 
     pygame.draw.ellipse(surf, (0, 0, 0, 90), (4, 44, 40, 12))
 
-    pygame.draw.polygon(surf, cloth_dark, [(12 + lx, 32 + bob + ly), (36 + lx, 32 + bob + ly),
-                                           (40 + lx, 44 + bob + ly), (8 + lx, 44 + bob + ly)])
-    pygame.draw.polygon(surf, cloth, [(16 + lx, 33 + bob + ly), (30 + lx, 33 + bob + ly),
-                                      (27 + lx, 42 + bob + ly), (19 + lx, 42 + bob + ly)])
+    pygame.draw.polygon(surf, cloth_dark,
+                        [(12 + lx, 32 + bob + ly), (36 + lx, 32 + bob + ly),
+                         (40 + lx, 44 + bob + ly), (8 + lx, 44 + bob + ly)])
+    pygame.draw.polygon(surf, cloth,
+                        [(16 + lx, 33 + bob + ly), (30 + lx, 33 + bob + ly),
+                         (27 + lx, 42 + bob + ly), (19 + lx, 42 + bob + ly)])
 
     if direction in ('down', 'up'):
         l_y = 40 + bob
@@ -339,8 +413,10 @@ def _make_skeleton(direction='down', frame=0, state='idle'):
         pygame.draw.rect(surf, bone, (26 + lx, r_y, 4, 12), border_radius=2)
         pygame.draw.circle(surf, bone_sh, (20 + lx, l_y + 6), 3)
         pygame.draw.circle(surf, bone_sh, (28 + lx, r_y + 6), 3)
-        pygame.draw.rect(surf, bone_sh, (17 + lx, l_y + 11, 6, 3), border_radius=1)
-        pygame.draw.rect(surf, bone_sh, (25 + lx, r_y + 11, 6, 3), border_radius=1)
+        pygame.draw.rect(surf, bone_sh, (17 + lx, l_y + 11, 6, 3),
+                         border_radius=1)
+        pygame.draw.rect(surf, bone_sh, (25 + lx, r_y + 11, 6, 3),
+                         border_radius=1)
     else:
         l_x = 22 + lx
         r_x = 26 + lx
@@ -351,7 +427,8 @@ def _make_skeleton(direction='down', frame=0, state='idle'):
                 r_x += 4
         pygame.draw.rect(surf, bone, (l_x, 40 + bob, 4, 12), border_radius=2)
         pygame.draw.rect(surf, bone_sh, (r_x, 40 + bob, 4, 12), border_radius=2)
-        pygame.draw.rect(surf, bone_sh, (l_x - 1, 51 + bob, 6, 3), border_radius=1)
+        pygame.draw.rect(surf, bone_sh, (l_x - 1, 51 + bob, 6, 3),
+                         border_radius=1)
         pygame.draw.rect(surf, bone_sh, (r_x, 51 + bob, 6, 3), border_radius=1)
 
     cx = 24 + lx
@@ -363,7 +440,8 @@ def _make_skeleton(direction='down', frame=0, state='idle'):
             ry = ty + 2 + i * 4
             w = 10 if i % 2 == 0 else 9
             pygame.draw.ellipse(surf, bone, (cx - w, ry, w * 2, 3), 1)
-            pygame.draw.line(surf, bone_sh, (cx - w + 1, ry + 1), (cx + w - 1, ry + 1), 1)
+            pygame.draw.line(surf, bone_sh, (cx - w + 1, ry + 1),
+                             (cx + w - 1, ry + 1), 1)
     else:
         for i in range(4):
             ry = ty + 2 + i * 4
@@ -374,31 +452,47 @@ def _make_skeleton(direction='down', frame=0, state='idle'):
         arm_off = -2 if frame == 1 else 2
 
     if direction == 'left':
-        pygame.draw.rect(surf, bone_sh, (cx + 6, ty + 3 - arm_off, 4, 13), border_radius=2)
-        pygame.draw.rect(surf, bone, (cx - 10, ty + 3 + arm_off, 4, 13), border_radius=2)
+        pygame.draw.rect(surf, bone_sh, (cx + 6, ty + 3 - arm_off, 4, 13),
+                         border_radius=2)
+        pygame.draw.rect(surf, bone, (cx - 10, ty + 3 + arm_off, 4, 13),
+                         border_radius=2)
         if attacking:
-            pygame.draw.line(surf, rust, (cx - 10, ty + 14), (cx - 26, ty + 10), 4)
-            pygame.draw.line(surf, (235, 235, 245), (cx - 26, ty + 10), (cx - 30, ty + 9), 2)
+            pygame.draw.line(surf, rust, (cx - 10, ty + 14),
+                             (cx - 26, ty + 10), 4)
+            pygame.draw.line(surf, (235, 235, 245), (cx - 26, ty + 10),
+                             (cx - 30, ty + 9), 2)
         else:
-            pygame.draw.line(surf, rust_dark, (cx - 10, ty + 14), (cx - 16, ty + 26), 3)
+            pygame.draw.line(surf, rust_dark, (cx - 10, ty + 14),
+                             (cx - 16, ty + 26), 3)
     elif direction == 'right':
-        pygame.draw.rect(surf, bone_sh, (cx - 10, ty + 3 - arm_off, 4, 13), border_radius=2)
-        pygame.draw.rect(surf, bone, (cx + 6, ty + 3 + arm_off, 4, 13), border_radius=2)
+        pygame.draw.rect(surf, bone_sh, (cx - 10, ty + 3 - arm_off, 4, 13),
+                         border_radius=2)
+        pygame.draw.rect(surf, bone, (cx + 6, ty + 3 + arm_off, 4, 13),
+                         border_radius=2)
         if attacking:
-            pygame.draw.line(surf, rust, (cx + 10, ty + 14), (cx + 26, ty + 10), 4)
-            pygame.draw.line(surf, (235, 235, 245), (cx + 26, ty + 10), (cx + 30, ty + 9), 2)
+            pygame.draw.line(surf, rust, (cx + 10, ty + 14),
+                             (cx + 26, ty + 10), 4)
+            pygame.draw.line(surf, (235, 235, 245), (cx + 26, ty + 10),
+                             (cx + 30, ty + 9), 2)
         else:
-            pygame.draw.line(surf, rust_dark, (cx + 10, ty + 14), (cx + 16, ty + 26), 3)
+            pygame.draw.line(surf, rust_dark, (cx + 10, ty + 14),
+                             (cx + 16, ty + 26), 3)
     else:
-        pygame.draw.rect(surf, bone, (cx - 14, ty + 3 + arm_off, 4, 13), border_radius=2)
-        pygame.draw.rect(surf, bone, (cx + 10, ty + 3 - arm_off, 4, 13), border_radius=2)
+        pygame.draw.rect(surf, bone, (cx - 14, ty + 3 + arm_off, 4, 13),
+                         border_radius=2)
+        pygame.draw.rect(surf, bone, (cx + 10, ty + 3 - arm_off, 4, 13),
+                         border_radius=2)
         if attacking and direction == 'down':
-            pygame.draw.line(surf, rust, (cx + 12, ty + 14), (cx + 16, ty + 30), 4)
-            pygame.draw.line(surf, (235, 235, 245), (cx + 16, ty + 30), (cx + 17, ty + 34), 2)
+            pygame.draw.line(surf, rust, (cx + 12, ty + 14),
+                             (cx + 16, ty + 30), 4)
+            pygame.draw.line(surf, (235, 235, 245), (cx + 16, ty + 30),
+                             (cx + 17, ty + 34), 2)
         elif attacking and direction == 'up':
-            pygame.draw.line(surf, rust, (cx + 12, ty + 10), (cx + 14, ty - 6), 4)
+            pygame.draw.line(surf, rust, (cx + 12, ty + 10),
+                             (cx + 14, ty - 6), 4)
         else:
-            pygame.draw.line(surf, rust_dark, (cx + 12, ty + 14), (cx + 15, ty + 26), 3)
+            pygame.draw.line(surf, rust_dark, (cx + 12, ty + 14),
+                             (cx + 15, ty + 26), 3)
 
     sx = 14 + lx
     sy = 4 + bob + ly
@@ -408,14 +502,18 @@ def _make_skeleton(direction='down', frame=0, state='idle'):
         pygame.draw.rect(surf, bone, (sx + 3, sy + 12, 14, 6), border_radius=2)
         pygame.draw.rect(surf, dark, (sx + 4, sy + 6, 4, 5), border_radius=1)
         pygame.draw.rect(surf, dark, (sx + 12, sy + 6, 4, 5), border_radius=1)
-        pygame.draw.polygon(surf, dark, [(sx + 9, sy + 10), (sx + 11, sy + 10), (sx + 10, sy + 12)])
+        pygame.draw.polygon(surf, dark,
+                            [(sx + 9, sy + 10), (sx + 11, sy + 10),
+                             (sx + 10, sy + 12)])
         for i in range(3):
-            pygame.draw.line(surf, dark, (sx + 6 + i * 4, sy + 15), (sx + 6 + i * 4, sy + 18), 1)
+            pygame.draw.line(surf, dark, (sx + 6 + i * 4, sy + 15),
+                             (sx + 6 + i * 4, sy + 18), 1)
     elif direction == 'up':
         pygame.draw.ellipse(surf, bone, (sx, sy, 20, 16))
         pygame.draw.line(surf, bone_sh, (sx + 6, sy + 2), (sx + 10, sy + 9), 2)
         pygame.draw.line(surf, bone_sh, (sx + 13, sy + 3), (sx + 11, sy + 10), 2)
-        pygame.draw.rect(surf, bone_sh, (sx + 3, sy + 12, 14, 6), border_radius=2)
+        pygame.draw.rect(surf, bone_sh, (sx + 3, sy + 12, 14, 6),
+                         border_radius=2)
     elif direction == 'left':
         pygame.draw.ellipse(surf, bone, (sx - 2, sy, 17, 16))
         pygame.draw.rect(surf, bone, (sx - 2, sy + 12, 11, 6), border_radius=2)
@@ -517,7 +615,8 @@ def get_sprite(kind, direction='down', frame=0, state='idle'):
     return _sprites[kind]
 
 
-def get_tinted_sprite(kind, direction='down', frame=0, state='idle', tint=(190, 110, 110)):
+def get_tinted_sprite(kind, direction='down', frame=0, state='idle',
+                      tint=(190, 110, 110)):
     app_key = _app_key() if kind == 'player' else None
     key = (kind, direction, frame, state, tint, app_key)
     if key not in _tinted_cache:

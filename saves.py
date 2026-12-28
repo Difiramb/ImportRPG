@@ -92,4 +92,5 @@ def default_save(name, appearance):
         "stats": {"str": 1, "agi": 1, "spd": 1, "mana": 1, "know": 1, "vit": 1},
         "stat_points": 0,
         "playtime": 0.0,
+        "quick_potion": None,   # быстрый слот зелья
     }

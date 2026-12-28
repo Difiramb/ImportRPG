@@ -9,6 +9,22 @@ from ui import Button, key_display_name
 import audio
 
 
+# ---------------------------------------------------------------------------
+# Локальные игровые константы
+# ---------------------------------------------------------------------------
+SPRINT_MULTIPLIER = 1.5
+CHARGE_MIN_TIME = 0.15          # сек: до этого — быстрый удар, после — заряд
+HEAVY_CHARGE_DURATION = 0.40    # сек: полная зарядка
+LIGHT_ATTACK_COOLDOWN = 0.30
+HEAVY_ATTACK_COOLDOWN = 0.70
+LIGHT_ATTACK_DAMAGE_MULT = 0.70
+HEAVY_ATTACK_DAMAGE_MULT = 1.60
+LIGHT_ATTACK_RADIUS = 70
+HEAVY_ATTACK_RADIUS = 100
+LIGHT_ATTACK_ARC = math.radians(80)
+HEAVY_ATTACK_ARC = math.radians(130)
+
+
 SKILLS = {
     'skill1': {
         'name': 'Горизонтальная дуга',
@@ -404,6 +420,7 @@ class Enemy(Entity):
         self.did_hit_player = False
         self.display_name = "Скелет-воин"
         self.enemy_level = 1
+        self.last_damage = 8
 
     def collision_rect(self):
         return pygame.Rect(int(self.x) - 10, int(self.y) - 6, 20, 12)
@@ -478,7 +495,12 @@ class Enemy(Entity):
             self.is_moving = False
 
         if dist < 35 and self.damage_timer <= 0:
-            player.hp -= 8
+            dmg = 8
+            # Щит (ЛКМ-удержание) снижает урон вдвое
+            if getattr(player, 'blocking', False):
+                dmg = max(1, dmg // 2)
+            player.hp -= dmg
+            self.last_damage = dmg
             self.damage_timer = 0.7
             self.attack_anim = 0.25
             self.did_hit_player = True
@@ -558,6 +580,27 @@ class Player(Entity):
         self.dash_state = None
         self.display_name = "Герой"
 
+        # --- Выносливость ---
+        self.stamina = 100.0
+        self.max_stamina = 100.0
+        self.stamina_exhausted = False
+
+        # --- Режимы и оружие ---
+        self.mode = "travel"       # "travel" / "combat"
+        self.weapon = "fists"
+        self.quick_potion = None
+
+        # --- Кувырок / спринт / блок / зарядка ---
+        self.roll_state = None
+        self.is_sprinting = False
+        self.blocking = False       # ЛКМ удержание = щит
+        self.lmb_pressed = False
+
+        # ПКМ: быстрый тап или удержание-зарядка
+        self.rmb_pressed = False
+        self.rmb_press_time = 0.0
+        self.charge_progress = 0.0
+
     def collision_rect(self):
         return pygame.Rect(int(self.x) - 12, int(self.y) - 8, 24, 16)
 
@@ -585,41 +628,160 @@ class Player(Entity):
             leveled = True
         return leveled
 
-    def try_attack(self, enemies, obstacles):
-        if self.attack_cooldown > 0:
-            return None, []
-        self.attack_cooldown = self.attack_cooldown_max
-        self.attack_anim = self.attack_anim_duration
+    # -----------------------------------------------------------------------
+    # Выносливость
+    # -----------------------------------------------------------------------
+    def update_stamina(self, settings, dt, suppress_regen=False):
+        self.max_stamina = settings.stamina_max
+        if self.stamina > self.max_stamina:
+            self.stamina = self.max_stamina
 
+        # Во время спринта реген НЕ идёт — иначе спринт не тратит выносливость
+        if suppress_regen:
+            return
+
+        if self.stamina_exhausted:
+            regen = settings.stamina_regen * settings.stamina_exhausted_regen_mult
+            self.stamina = min(self.max_stamina, self.stamina + regen * dt)
+            if self.stamina >= settings.stamina_exhaustion_threshold:
+                self.stamina_exhausted = False
+        else:
+            self.stamina = min(self.max_stamina,
+                               self.stamina + settings.stamina_regen * dt)
+
+    def spend_stamina(self, settings, amount):
+        self.stamina = max(0.0, self.stamina - amount)
+        if self.stamina <= 0.0:
+            self.stamina_exhausted = True
+
+    # -----------------------------------------------------------------------
+    # Кувырок
+    # -----------------------------------------------------------------------
+    def try_roll(self, settings, direction):
+        if self.roll_state is not None:
+            return False
+        if self.stamina < settings.roll_cost:
+            return False
+        self.spend_stamina(settings, settings.roll_cost)
+        self.roll_state = {
+            'dir': direction,
+            'remaining': settings.roll_distance,
+            'speed': settings.roll_speed,
+            'time': settings.roll_duration,
+        }
+        # Кувырок отменяет блок и зарядку
+        self.blocking = False
+        self._reset_charge()
+        return True
+
+    def _reset_charge(self):
+        self.rmb_pressed = False
+        self.rmb_press_time = 0.0
+        self.charge_progress = 0.0
+
+    # -----------------------------------------------------------------------
+    # Спринт
+    # -----------------------------------------------------------------------
+    def start_sprint(self):
+        if self.stamina <= 0.0:
+            return False
+        self.is_sprinting = True
+        return True
+
+    def stop_sprint(self):
+        self.is_sprinting = False
+
+    # -----------------------------------------------------------------------
+    # Режимы
+    # -----------------------------------------------------------------------
+    def toggle_mode(self):
+        if self.mode == "travel":
+            self.mode = "combat"
+        else:
+            self.mode = "travel"
+            self.stop_sprint()
+            self.blocking = False
+            self._reset_charge()
+
+    # -----------------------------------------------------------------------
+    # Ближний бой (кулаки)
+    # -----------------------------------------------------------------------
+    def _do_attack(self, enemies, obstacles, damage_mult, radius, arc,
+                   effect_color=(255, 205, 150), effect_dur=0.16, effect_thick=5):
         hits = []
+        dmg = int(self.base_damage * damage_mult)
 
         def in_arc(tx, ty):
             ex = tx - self.x
             ey = ty - self.y
             dist = math.hypot(ex, ey)
-            if dist > 82:
+            if dist > radius:
                 return False
             angle = math.atan2(ey, ex)
             diff = (angle - self.aim_angle + math.pi) % (2 * math.pi) - math.pi
-            return abs(diff) < math.radians(58)
+            return abs(diff) < arc / 2
 
         for e in enemies:
             if not e.alive:
                 continue
             if in_arc(e.x, e.y):
-                e.take_damage(self.base_damage, self.x, self.y)
-                hits.append((e, not e.alive, False, self.base_damage))
+                e.take_damage(dmg, self.x, self.y)
+                hits.append((e, not e.alive, False, dmg))
 
         for ob in obstacles:
             if not ob.alive:
                 continue
             if in_arc(ob.x, ob.y):
-                ob.take_damage(self.base_damage)
-                hits.append((ob, not ob.alive, True, self.base_damage))
+                ob.take_damage(dmg)
+                hits.append((ob, not ob.alive, True, dmg))
 
-        eff = SlashEffect(self.x, self.y, self.aim_angle)
+        eff = SkillEffect(self.x, self.y, self.aim_angle, radius, arc,
+                          effect_color, duration=effect_dur, thick=effect_thick)
         return eff, hits
 
+    def attack_light(self, enemies, obstacles):
+        """Быстрый удар (тап ПКМ)."""
+        if self.attack_cooldown > 0:
+            return None, []
+        self.attack_cooldown = LIGHT_ATTACK_COOLDOWN
+        self.attack_anim = 0.18
+        return self._do_attack(enemies, obstacles,
+                               LIGHT_ATTACK_DAMAGE_MULT,
+                               LIGHT_ATTACK_RADIUS,
+                               LIGHT_ATTACK_ARC,
+                               effect_color=(255, 205, 150),
+                               effect_dur=0.14, effect_thick=5)
+
+    def attack_charged(self, enemies, obstacles, charge_ratio=1.0):
+        """Усиленный удар (удержание ПКМ). Без рывка."""
+        if self.attack_cooldown > 0:
+            return None, []
+        self.attack_cooldown = HEAVY_ATTACK_COOLDOWN
+        self.attack_anim = 0.32
+
+        dmg_mult = (LIGHT_ATTACK_DAMAGE_MULT +
+                    (HEAVY_ATTACK_DAMAGE_MULT - LIGHT_ATTACK_DAMAGE_MULT) * charge_ratio)
+        radius = LIGHT_ATTACK_RADIUS + \
+            (HEAVY_ATTACK_RADIUS - LIGHT_ATTACK_RADIUS) * charge_ratio
+        arc = LIGHT_ATTACK_ARC + \
+            (HEAVY_ATTACK_ARC - LIGHT_ATTACK_ARC) * charge_ratio
+
+        return self._do_attack(enemies, obstacles, dmg_mult, radius, arc,
+                               effect_color=(255, 160, 90),
+                               effect_dur=0.24, effect_thick=7)
+
+    # -----------------------------------------------------------------------
+    # Быстрое зелье
+    # -----------------------------------------------------------------------
+    def use_quick_potion(self):
+        if self.quick_potion is None:
+            return False
+        self.hp = min(self.max_hp, self.hp + 30)
+        return True
+
+    # -----------------------------------------------------------------------
+    # Навыки (без изменений)
+    # -----------------------------------------------------------------------
     def use_skill(self, skill_key, enemies, obstacles):
         if self.skill_cooldowns.get(skill_key, 0) > 0:
             return None, [], 'cooldown'
@@ -728,57 +890,43 @@ class Player(Entity):
 
         sx = int(self.x - camera.x - sprite.get_width() // 2)
         sy = int(self.y - camera.y - (sprite.get_height() - 8))
+
+        
+
         screen.blit(sprite, (sx, sy))
 
         px = self.x - camera.x
         py = self.y - camera.y - 28
 
+        # --- Кулаки ---
         if attacking:
-            t = 1.0 - max(0.0, self.attack_anim) / self.attack_anim_duration
+            t = 1.0 - max(0.0, self.attack_anim) / max(0.001, self.attack_anim_duration)
             swing = -0.95 + 1.9 * t
-            blade_angle = self.aim_angle + swing
-            blade_len = 40
-            blade_w = 5
+            fist_angle = self.aim_angle + swing
+            fist_len = 24
+            fist_w = 7
         else:
-            blade_angle = self.aim_angle + 0.45
-            blade_len = 30
-            blade_w = 4
+            fist_angle = self.aim_angle + 0.45
+            fist_len = 16
+            fist_w = 5
 
-        cos_a = math.cos(blade_angle)
-        sin_a = math.sin(blade_angle)
-        perp_x = -sin_a
-        perp_y = cos_a
+        cos_a = math.cos(fist_angle)
+        sin_a = math.sin(fist_angle)
 
-        hx1 = px + cos_a * 4
-        hy1 = py + sin_a * 4
-        hx2 = px + cos_a * 10
-        hy2 = py + sin_a * 10
-        pygame.draw.line(screen, (95, 65, 45), (hx1, hy1), (hx2, hy2), 4)
+        fx = px + cos_a * (14 + fist_len)
+        fy = py + sin_a * (14 + fist_len)
+        pygame.draw.circle(screen, (240, 200, 160), (int(fx), int(fy)), fist_w)
+        pygame.draw.circle(screen, (180, 130, 95), (int(fx), int(fy)), fist_w, 1)
 
-        gx = px + cos_a * 11
-        gy = py + sin_a * 11
-        pygame.draw.line(screen, (220, 180, 90),
-                         (gx + perp_x * 6, gy + perp_y * 6),
-                         (gx - perp_x * 6, gy - perp_y * 6), 3)
-
-        bx1 = px + cos_a * 12 + perp_x * blade_w
-        by1 = py + sin_a * 12 + perp_y * blade_w
-        bx2 = px + cos_a * 12 - perp_x * blade_w
-        by2 = py + sin_a * 12 - perp_y * blade_w
-        tx = px + cos_a * (12 + blade_len)
-        ty = py + sin_a * (12 + blade_len)
-
-        tip_l = (tx + perp_x * (blade_w * 0.2), ty + perp_y * (blade_w * 0.2))
-        tip_r = (tx - perp_x * (blade_w * 0.2), ty - perp_y * (blade_w * 0.2))
-
-        pygame.draw.polygon(screen, (215, 225, 240), [
-            (bx1, by1), (bx2, by2), tip_r, tip_l
-        ])
-        pygame.draw.line(screen, (255, 255, 255),
-                         (px + cos_a * 13, py + sin_a * 13), (tx, ty), 2)
-        if attacking:
-            pygame.draw.line(screen, (255, 240, 180),
-                             (px + cos_a * 13, py + sin_a * 13), (tx, ty), 1)
+        # --- Щит (блок) ---
+        if self.blocking:
+            bx = px + math.cos(self.aim_angle) * 28
+            by = py + math.sin(self.aim_angle) * 28
+            shield = pygame.Surface((56, 56), pygame.SRCALPHA)
+            pygame.draw.circle(shield, (120, 180, 240, 150), (28, 28), 22)
+            pygame.draw.circle(shield, (200, 230, 255, 220), (28, 28), 22, 3)
+            pygame.draw.circle(shield, (255, 255, 255, 180), (28, 28), 14, 2)
+            screen.blit(shield, (int(bx) - 28, int(by) - 28))
 
 
 class GameState(BaseState):
@@ -811,8 +959,19 @@ class GameState(BaseState):
         if self.save_data:
             self._apply_save(self.save_data)
 
+        # Убедиться, что клавиша R не привязана (пользователь: убрать лишний рывок)
+        self._unbind_r_key()
+
         audio.init_audio()
         audio.play_music(self.game.settings.music_volume)
+
+    def _unbind_r_key(self):
+        """Отвязать клавишу R от любых действий (чтобы не было лишнего рывка)."""
+        kb = self.game.settings.keybinds
+        for action, key in list(kb.items()):
+            if key == 'r':
+                kb[action] = ''
+                print(f"[GameState] Клавиша R отвязана от '{action}'")
 
     def _build_pause_buttons(self):
         w, h = self.game.screen.get_size()
@@ -839,6 +998,7 @@ class GameState(BaseState):
         p.focus_max = float(data.get("focus_max", 100.0))
         p.focus = float(data.get("focus", p.focus_max))
         self.playtime = float(data.get("playtime", 0.0))
+        p.quick_potion = data.get("quick_potion", None)
 
     def _collect_save(self):
         p = self.player
@@ -856,6 +1016,7 @@ class GameState(BaseState):
             "focus": max(0.0, p.focus),
             "focus_max": p.focus_max,
             "playtime": self.playtime,
+            "quick_potion": p.quick_potion,
         })
         return base
 
@@ -1081,6 +1242,10 @@ class GameState(BaseState):
 
     def _try_use_skill(self, skill_key):
         p = self.player
+        if p.mode != "combat":
+            self.toast = "Навыки доступны только в бою"
+            self.toast_timer = 1.2
+            return
         skill = SKILLS.get(skill_key)
         if not skill:
             return
@@ -1108,8 +1273,26 @@ class GameState(BaseState):
             self._apply_hits(hits)
             self._add_shake(4.0, 0.12)
 
+    def _matches_key(self, event, action):
+        if event.type not in (pygame.KEYDOWN, pygame.KEYUP):
+            return False
+        kb_name = self.game.settings.keybinds.get(action)
+        if not kb_name:
+            return False
+        return pygame.key.name(event.key) == kb_name
+
+    def _compute_roll_direction(self, settings):
+        dx = int(settings.is_held('right')) - int(settings.is_held('left'))
+        dy = int(settings.is_held('down')) - int(settings.is_held('up'))
+        if dx == 0 and dy == 0:
+            return (-math.cos(self.player.aim_angle),
+                    -math.sin(self.player.aim_angle))
+        mag = math.hypot(dx, dy)
+        return (dx / mag, dy / mag)
+
     def handle_event(self, event):
         settings = self.game.settings
+        p = self.player
 
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             if self.paused:
@@ -1122,6 +1305,49 @@ class GameState(BaseState):
         if self.paused:
             for b in self.pause_buttons:
                 b.handle_event(event)
+            return
+
+        # Кувырок
+        if event.type == pygame.KEYDOWN and self._matches_key(event, 'roll'):
+            direction = self._compute_roll_direction(settings)
+            p.try_roll(settings, direction)
+            return
+
+        # Спринт
+        if event.type == pygame.KEYDOWN and self._matches_key(event, 'sprint'):
+            if not p.dash_state and not p.roll_state:
+                p.start_sprint()
+            return
+        if event.type == pygame.KEYUP and self._matches_key(event, 'sprint'):
+            p.stop_sprint()
+            return
+
+        # Переключение режима
+        if event.type == pygame.KEYDOWN and self._matches_key(event, 'toggle_mode'):
+            p.toggle_mode()
+            self.toast = "Режим: " + ("Бой" if p.mode == "combat" else "Путешествие")
+            self.toast_timer = 1.0
+            return
+
+        # Q — смена оружия (только в бою)
+        if event.type == pygame.KEYDOWN and self._matches_key(event, 'quick_weapon'):
+            if p.mode != "combat":
+                self.toast = "Смена оружия только в бою"
+                self.toast_timer = 1.0
+            else:
+                self.toast = "Только кулаки"
+                self.toast_timer = 1.0
+            return
+
+        # E — быстрое зелье
+        if event.type == pygame.KEYDOWN and self._matches_key(event, 'quick_potion'):
+            if p.quick_potion is None:
+                self.toast = "Нет быстрого зелья"
+                self.toast_timer = 1.2
+            else:
+                if p.use_quick_potion():
+                    self.toast = "Зелье использовано"
+                    self.toast_timer = 1.0
             return
 
         if event.type == pygame.KEYDOWN:
@@ -1188,6 +1414,16 @@ class GameState(BaseState):
             if self.skill_callout['time'] <= 0:
                 self.skill_callout = None
 
+        # --- Ввод направления ---
+        dx = int(settings.is_held('right')) - int(settings.is_held('left'))
+        dy = int(settings.is_held('down')) - int(settings.is_held('up'))
+
+        # --- Выносливость: реген НЕ идёт, пока спринт активен и есть ввод ---
+        sprint_active = p.is_sprinting and (dx != 0 or dy != 0) \
+            and not p.dash_state and not p.roll_state
+        p.update_stamina(settings, dt, suppress_regen=sprint_active)
+
+        # --- Рывок навыка skill3 ---
         if p.dash_state:
             ds = p.dash_state
             step = min(ds['speed'] * dt, ds['remaining'])
@@ -1233,14 +1469,45 @@ class GameState(BaseState):
             if ds['remaining'] <= 0:
                 p.dash_state = None
 
-        dx = int(settings.is_held('right')) - int(settings.is_held('left'))
-        dy = int(settings.is_held('down')) - int(settings.is_held('up'))
-        if p.dash_state:
+        # --- Кувырок ---
+        if p.roll_state:
+            rs = p.roll_state
+            step = min(rs['speed'] * dt, rs['remaining'])
+            dx_r = rs['dir'][0] * step
+            dy_r = rs['dir'][1] * step
+
+            wall = self.world['wall']
+            nx = max(wall + 20, min(self.world['width'] - wall - 20, p.x + dx_r))
+            p.x = nx
+            if p.collides(self.obstacles) or p.collides(self.enemies):
+                p.x -= dx_r
+            ny = max(wall + 20, min(self.world['height'] - wall - 20, p.y + dy_r))
+            p.y = ny
+            if p.collides(self.obstacles) or p.collides(self.enemies):
+                p.y -= dy_r
+
+            rs['remaining'] -= step
+            rs['time'] -= dt
+            if rs['remaining'] <= 0 or rs['time'] <= 0:
+                p.roll_state = None
+
+        # --- Обычное движение ---
+        if p.dash_state or p.roll_state:
             dx = dy = 0
+
         p.is_moving = bool(dx or dy)
         if p.is_moving:
             p.facing = _dir_from_vec(dx, dy, p.facing)
         p.update(dt)
+
+        # --- Спринт ---
+        speed = p.speed
+        if sprint_active:
+            p.spend_stamina(settings, settings.sprint_cost * dt)
+            if p.stamina <= 0.0:
+                p.stop_sprint()
+            else:
+                speed = int(p.speed * SPRINT_MULTIPLIER)
 
         if dx or dy:
             mag = math.hypot(dx, dy)
@@ -1248,15 +1515,15 @@ class GameState(BaseState):
             dy /= mag
             wall = self.world['wall']
             nx = max(wall + 20, min(self.world['width'] - wall - 20,
-                                    p.x + dx * p.speed * dt))
+                                    p.x + dx * speed * dt))
             p.x = nx
             if p.collides(self.obstacles) or p.collides(self.enemies):
-                p.x -= dx * p.speed * dt
+                p.x -= dx * speed * dt
             ny = max(wall + 20, min(self.world['height'] - wall - 20,
-                                    p.y + dy * p.speed * dt))
+                                    p.y + dy * speed * dt))
             p.y = ny
             if p.collides(self.obstacles) or p.collides(self.enemies):
-                p.y -= dy * p.speed * dt
+                p.y -= dy * speed * dt
 
         if p.is_moving:
             self.walk_sound_timer -= dt
@@ -1277,12 +1544,59 @@ class GameState(BaseState):
 
         if p.attack_cooldown > 0:
             p.attack_cooldown -= dt
-        if settings.is_held('attack') and not p.dash_state:
-            eff, hits = p.try_attack(self.enemies, self.obstacles)
-            if eff:
-                self.effects.append(eff)
-                audio.play('slash', settings.sound_volume)
-                self._apply_hits(hits)
+
+        # --- Мышь: ЛКМ = щит, ПКМ = ближний удар ---
+        if not p.dash_state and not p.roll_state:
+            mouse_pressed = pygame.mouse.get_pressed()
+
+            # === ЛКМ: щит (в бою) ===
+            lmb = mouse_pressed[0]
+            if lmb:
+                p.lmb_pressed = True
+                if p.mode == "combat":
+                    p.blocking = True
+            else:
+                if p.lmb_pressed:
+                    p.lmb_pressed = False
+                    p.blocking = False
+                else:
+                    p.blocking = False
+
+            # === ПКМ (действие 'attack'): ближний удар ===
+            rmb = settings.is_held('attack')
+            if rmb:
+                if not p.rmb_pressed:
+                    p.rmb_pressed = True
+                    p.rmb_press_time = 0.0
+                p.rmb_press_time += dt
+                if p.mode == "combat" and p.attack_cooldown <= 0:
+                    p.charge_progress = min(1.0, p.rmb_press_time / HEAVY_CHARGE_DURATION)
+                else:
+                    p.charge_progress = 0.0
+            else:
+                if p.rmb_pressed:
+                    # Отпускание ПКМ
+                    if p.mode == "combat" and p.attack_cooldown <= 0:
+                        if p.rmb_press_time < CHARGE_MIN_TIME:
+                            # Быстрый удар
+                            eff, hits = p.attack_light(self.enemies, self.obstacles)
+                            if eff:
+                                self.effects.append(eff)
+                                audio.play('slash', settings.sound_volume)
+                                self._apply_hits(hits)
+                        else:
+                            # Усиленный удар (зарядка), БЕЗ рывка
+                            charge_ratio = min(1.0, p.rmb_press_time / HEAVY_CHARGE_DURATION)
+                            eff, hits = p.attack_charged(
+                                self.enemies, self.obstacles, charge_ratio)
+                            if eff:
+                                self.effects.append(eff)
+                                audio.play('slash', settings.sound_volume)
+                                self._apply_hits(hits)
+                                self._add_shake(1.5 + 2.0 * charge_ratio, 0.12)
+                    p.rmb_pressed = False
+                    p.rmb_press_time = 0.0
+                    p.charge_progress = 0.0
 
         for ob in self.obstacles:
             if ob.alive:
@@ -1296,8 +1610,9 @@ class GameState(BaseState):
                     p.hurt_timer = 0.25
                     self._add_shake(5.0, 0.15)
                     self._spawn_hit_sparks(p.x, p.y - 20, 8, (255, 90, 90))
+                    dmg = getattr(e, 'last_damage', 8)
                     self.floating_texts.append(
-                        FloatingText(p.x, p.y - 20, "-8", (255, 95, 95)))
+                        FloatingText(p.x, p.y - 20, f"-{dmg}", (255, 95, 95)))
                     audio.play('hit', settings.sound_volume * 0.8)
 
         for coin in self.coins:
@@ -1354,6 +1669,10 @@ class GameState(BaseState):
         for e in entities:
             e.draw(screen, cam)
 
+        # Полоса зарядки ПКМ (в мире, над игроком)
+        if self.player.charge_progress > 0 and not self.paused:
+            self._draw_charge_bar(screen, cam)
+
         target = self._find_target()
         if target is not None:
             self._draw_target(screen, target)
@@ -1389,6 +1708,38 @@ class GameState(BaseState):
             mx, my = pygame.mouse.get_pos()
             screen.blit(ch, (mx - ch.get_width() // 2, my - ch.get_height() // 2))
 
+    def _draw_charge_bar(self, screen, cam):
+        p = self.player
+        if p.charge_progress <= 0:
+            return
+        bar_w = 64
+        bar_h = 9
+        world_x = p.x
+        world_y = p.y - 72
+        screen_x = int(world_x - cam.x)
+        screen_y = int(world_y - cam.y)
+        bar_x = screen_x - bar_w // 2
+        bar_y = screen_y
+
+        pygame.draw.rect(screen, (20, 15, 10),
+                         (bar_x - 2, bar_y - 2, bar_w + 4, bar_h + 4),
+                         border_radius=4)
+        fill_w = int(bar_w * p.charge_progress)
+        if fill_w > 0:
+            # От жёлтого (слабо) к красному (полная зарядка)
+            r = 255
+            g = int(210 - 130 * p.charge_progress)
+            b = int(90 - 60 * p.charge_progress)
+            pygame.draw.rect(screen, (r, g, b),
+                             (bar_x, bar_y, fill_w, bar_h),
+                             border_radius=3)
+            pygame.draw.rect(screen, (min(255, r + 20), min(255, g + 30), min(255, b + 30)),
+                             (bar_x, bar_y, fill_w, max(2, bar_h // 2)),
+                             border_radius=3)
+        pygame.draw.rect(screen, (220, 180, 90),
+                         (bar_x - 2, bar_y - 2, bar_w + 4, bar_h + 4),
+                         1, border_radius=4)
+
     def _draw_pause_overlay(self, screen):
         w, h = screen.get_size()
         dim = pygame.Surface((w, h), pygame.SRCALPHA)
@@ -1417,7 +1768,7 @@ class GameState(BaseState):
         sy = int(target.y - cam.y)
 
         w, h = screen.get_size()
-        if sx < -200 or sx > w + 200 or sy < -200 or sy > h +200:
+        if sx < -200 or sx > w + 200 or sy < -200 or sy > h + 200:
             return
 
         pulse = 1.0 + math.sin(pygame.time.get_ticks() * 0.008) * 0.08
@@ -1611,15 +1962,36 @@ class GameState(BaseState):
         pygame.draw.rect(screen, (180, 150, 80), bg_rect, 2, border_radius=6)
         screen.blit(gold_txt, gold_rect)
 
-        # --- Левый нижний угол: имя, HP, мана ---
+        # --- Индикатор режима (верх по центру) ---
+        mode_text = "БОЙ" if p.mode == "combat" else "ПУТЕШЕСТВИЕ"
+        mode_color = (255, 110, 110) if p.mode == "combat" else (130, 200, 255)
+        mfont = get_font(20, bold=True)
+        msurf = mfont.render(mode_text, True, mode_color)
+        msh = mfont.render(mode_text, True, (15, 12, 10))
+        mrect = msurf.get_rect(center=(w // 2, 40))
+        bg_w = mrect.width + 30
+        bg_h = mrect.height + 12
+        bg_surf = pygame.Surface((bg_w, bg_h), pygame.SRCALPHA)
+        bg_surf.fill((15, 12, 20, 210))
+        screen.blit(bg_surf, (mrect.x - 15, mrect.y - 6))
+        pygame.draw.rect(screen, mode_color,
+                         (mrect.x - 15, mrect.y - 6, bg_w, bg_h),
+                         2, border_radius=8)
+        screen.blit(msh, (mrect.x + 1, mrect.y + 1))
+        screen.blit(msurf, mrect)
+
+        # --- Левый нижний угол: имя, HP, мана, выносливость ---
         panel_x = 26
         hp_w, hp_h = 280, 26
         mana_w, mana_h = 280, 15
-        mana_y = h - 44
+        stamina_h = 12
+
+        stamina_y = h - 30
+        mana_y = stamina_y - 4 - mana_h
         hp_y = mana_y - 6 - hp_h
 
         back = pygame.Rect(panel_x - 10, hp_y - 30, hp_w + 20,
-                           hp_h + mana_h + 46)
+                           hp_h + mana_h + stamina_h + 56)
         bg_s = pygame.Surface(back.size, pygame.SRCALPHA)
         bg_s.fill((10, 9, 16, 195))
         screen.blit(bg_s, back.topleft)
@@ -1680,6 +2052,34 @@ class GameState(BaseState):
         screen.blit(mtxt, (panel_x + mana_w - mtxt.get_width() - 6,
                            mana_y - 1))
 
+        # Выносливость
+        pygame.draw.rect(screen, (14, 22, 14),
+                         (panel_x, stamina_y, mana_w, stamina_h), border_radius=4)
+        st_ratio = max(0.0, min(1.0, p.stamina / max(1.0, p.max_stamina)))
+        if p.stamina_exhausted:
+            st_color, st_hi = (200, 90, 90), (255, 150, 150)
+        else:
+            st_color, st_hi = (100, 200, 100), (170, 245, 170)
+        st_fw = int(mana_w * st_ratio)
+        if st_fw > 0:
+            pygame.draw.rect(screen, st_color,
+                             (panel_x, stamina_y, st_fw, stamina_h),
+                             border_radius=3)
+            pygame.draw.rect(screen, st_hi,
+                             (panel_x, stamina_y, st_fw, stamina_h // 2),
+                             border_radius=3)
+        pygame.draw.rect(screen, (120, 160, 120),
+                         (panel_x, stamina_y, mana_w, stamina_h),
+                         1, border_radius=4)
+
+        st_font = get_font(10, bold=True)
+        st_str = f"{int(p.stamina)}/{int(p.max_stamina)}"
+        if p.stamina_exhausted:
+            st_str += " (истощ.)"
+        st_txt = st_font.render(st_str, True, (220, 240, 220))
+        screen.blit(st_txt, (panel_x + mana_w - st_txt.get_width() - 6,
+                             stamina_y - 1))
+
         # Выкрик скилла
         if self.skill_callout:
             t = self.skill_callout['time'] / self.skill_callout['max_time']
@@ -1697,7 +2097,7 @@ class GameState(BaseState):
         self._draw_skill_bar(screen)
 
         hint = get_font(14).render(
-            "WASD — движение | ПКМ — атака | C/V/B — навыки | F5 — сохранить | TAB — HUD | ESC — пауза",
+            "WASD — движение | Space — кувырок | Shift — спринт | Ctrl — режим | ЛКМ — щит | ПКМ — удар | ESC — пауза",
             True, (150, 140, 120))
         screen.blit(hint, (20, h - 20))
 
@@ -1754,13 +2154,21 @@ class GameState(BaseState):
                                         (120, 180, 240))
             screen.blit(cost_txt, (x + 5, y + slot_size - 16))
 
-            if cd <= 0 and p.focus >= sk['focus_cost']:
+            disabled = (p.mode != "combat")
+            if disabled:
+                border_color = (70, 60, 60)
+            elif cd <= 0 and p.focus >= sk['focus_cost']:
                 border_color = (220, 185, 95)
             elif cd <= 0:
                 border_color = (110, 90, 70)
             else:
                 border_color = (80, 70, 90)
             pygame.draw.rect(screen, border_color, rect, 2, border_radius=6)
+
+            if disabled:
+                osurf = pygame.Surface((slot_size, slot_size), pygame.SRCALPHA)
+                osurf.fill((0, 0, 0, 140))
+                screen.blit(osurf, (x, y))
 
             name_font = get_font(10)
             ntxt = name_font.render(sk['name'], True, (215, 200, 160))
