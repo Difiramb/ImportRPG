@@ -1,0 +1,17 @@
+{
+  "music_volume": 0.5,
+  "sound_volume": 0.5,
+  "fullscreen": true,
+  "keybinds": {
+    "up": "w",
+    "down": "s",
+    "left": "a",
+    "right": "d",
+    "attack": "mouse_right",
+    "skill1": "q",
+    "skill2": "e",
+    "skill3": "r",
+    "save": "f5",
+    "ui_toggle": "tab"
+  }
+}
