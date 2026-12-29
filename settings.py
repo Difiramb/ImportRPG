@@ -24,14 +24,70 @@ DEFAULT_KEYBINDS = {
 
 # --- Конфигурация выносливости ---
 STAMINA_MAX = 100.0
-STAMINA_REGEN = 20.0               # обычный реген в секунду
-STAMINA_EXHAUSTED_REGEN_MULT = 0.33  # реген в 3 раза медленнее при истощении
-STAMINA_EXHAUSTION_THRESHOLD = 20.0  # порог, ниже которого включается истощение
-SPRINT_COST = 15.0                 # расход выносливости в секунду при спринте
-ROLL_COST = 20.0                   # стоимость кувырка
+STAMINA_REGEN = 20.0
+STAMINA_EXHAUSTED_REGEN_MULT = 0.33
+STAMINA_EXHAUSTION_THRESHOLD = 20.0
+SPRINT_COST = 15.0
+ROLL_COST = 20.0
 ROLL_DISTANCE = 200.0
 ROLL_SPEED = 600.0
 ROLL_DURATION = 0.3
+
+# --- Конфигурация статов (шаг 3) ---
+STATS_CONFIG = {
+    "base_stats": {
+        "strength": 5,
+        "agility": 5,
+        "speed": 5,
+        "mana": 5,
+        "knowledge": 5,
+        "vitality": 5,
+    },
+    # Формулы
+    "hp_base": 100,
+    "hp_per_vitality": 10,
+    "armor_per_vitality": 0.5,
+    "stamina_base": 100,
+    "stamina_per_agility": 5,
+    "dash_base": 180,
+    "dash_per_agility": 8,
+    "damage_base": 20,
+    "damage_per_strength": 4,
+    "mana_base": 50,
+    "mana_per_mana_stat": 10,
+    "mana_regen_base": 8,
+    "mana_regen_per_knowledge": 0.15,
+    "cooldown_divisor_speed": 0.03,
+    "cooldown_divisor_knowledge": 0.06,
+    # Атактивная скорость от Speed
+    "attack_speed_per_speed": 0.02,
+    # Кувырок: кулдаун от Speed
+    "roll_cooldown_base": 0.5,
+    "roll_cooldown_speed_divisor": 0.03,
+    # Концентраты энергии
+    "energy_concentrate_chance": 0.35,
+    "energy_concentrate_mana": 15,
+    # Навыки
+    "levels_per_skill_choice": 2,
+}
+
+STAT_DESCRIPTIONS = {
+    "strength": "Урон",
+    "agility": "Кувырок и выносливость",
+    "speed": "Скорость атак и навыков",
+    "mana": "Запас маны",
+    "knowledge": "Реген маны и перезарядка",
+    "vitality": "HP и броня",
+}
+
+STAT_NAMES_RU = {
+    "strength": "Сила",
+    "agility": "Ловкость",
+    "speed": "Скорость",
+    "mana": "Мана",
+    "knowledge": "Знание",
+    "vitality": "Живость",
+}
 
 
 class Settings:
@@ -41,7 +97,6 @@ class Settings:
         self.fullscreen = True
         self.keybinds = dict(DEFAULT_KEYBINDS)
 
-        # --- Параметры выносливости из конфига ---
         self.stamina_max = STAMINA_MAX
         self.stamina_regen = STAMINA_REGEN
         self.stamina_exhausted_regen_mult = STAMINA_EXHAUSTED_REGEN_MULT
@@ -64,15 +119,12 @@ class Settings:
                 for k in DEFAULT_KEYBINDS:
                     if k in kb and isinstance(kb[k], str):
                         self.keybinds[k] = kb[k]
-                # загрузка параметров выносливости, если они есть в файле
                 self.stamina_max = float(data.get("stamina_max", STAMINA_MAX))
                 self.stamina_regen = float(data.get("stamina_regen", STAMINA_REGEN))
                 self.stamina_exhausted_regen_mult = float(
-                    data.get("stamina_exhausted_regen_mult", STAMINA_EXHAUSTED_REGEN_MULT)
-                )
+                    data.get("stamina_exhausted_regen_mult", STAMINA_EXHAUSTED_REGEN_MULT))
                 self.stamina_exhaustion_threshold = float(
-                    data.get("stamina_exhaustion_threshold", STAMINA_EXHAUSTION_THRESHOLD)
-                )
+                    data.get("stamina_exhaustion_threshold", STAMINA_EXHAUSTION_THRESHOLD))
                 self.sprint_cost = float(data.get("sprint_cost", SPRINT_COST))
                 self.roll_cost = float(data.get("roll_cost", ROLL_COST))
                 self.roll_distance = float(data.get("roll_distance", ROLL_DISTANCE))
@@ -85,26 +137,21 @@ class Settings:
     def save(self):
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-                json.dump(
-                    {
-                        "music_volume": self.music_volume,
-                        "sound_volume": self.sound_volume,
-                        "fullscreen": self.fullscreen,
-                        "keybinds": self.keybinds,
-                        "stamina_max": self.stamina_max,
-                        "stamina_regen": self.stamina_regen,
-                        "stamina_exhausted_regen_mult": self.stamina_exhausted_regen_mult,
-                        "stamina_exhaustion_threshold": self.stamina_exhaustion_threshold,
-                        "sprint_cost": self.sprint_cost,
-                        "roll_cost": self.roll_cost,
-                        "roll_distance": self.roll_distance,
-                        "roll_speed": self.roll_speed,
-                        "roll_duration": self.roll_duration,
-                    },
-                    f,
-                    indent=2,
-                    ensure_ascii=False,
-                )
+                json.dump({
+                    "music_volume": self.music_volume,
+                    "sound_volume": self.sound_volume,
+                    "fullscreen": self.fullscreen,
+                    "keybinds": self.keybinds,
+                    "stamina_max": self.stamina_max,
+                    "stamina_regen": self.stamina_regen,
+                    "stamina_exhausted_regen_mult": self.stamina_exhausted_regen_mult,
+                    "stamina_exhaustion_threshold": self.stamina_exhaustion_threshold,
+                    "sprint_cost": self.sprint_cost,
+                    "roll_cost": self.roll_cost,
+                    "roll_distance": self.roll_distance,
+                    "roll_speed": self.roll_speed,
+                    "roll_duration": self.roll_duration,
+                }, f, indent=2, ensure_ascii=False)
         except Exception as e:
             print(f"Settings save error: {e}")
 
