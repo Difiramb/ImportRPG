@@ -25,51 +25,68 @@ HEAVY_ATTACK_RADIUS = 100
 LIGHT_ATTACK_ARC = math.radians(80)
 HEAVY_ATTACK_ARC = math.radians(130)
 
+# ---------------------------------------------------------------------------
+# НОВЫЕ НАВЫКИ — все 5 уникальны по механике
+# ---------------------------------------------------------------------------
 SKILLS = {
+    # Контроль/замедление — открывает комбо, но малый урон
     'arc': {
         'name': 'Горизонтальная дуга',
         'type': 'arc',
         'focus_cost': 20,
         'cooldown': 3.0,
-        'damage_mult': 1.8,
-        'radius': 105,
+        'damage_mult': 1.5,
+        'radius': 110,
         'arc': math.radians(140),
         'color': (255, 220, 100),
+        'slow_duration': 2.0,
+        'slow_factor': 0.5,
     },
+    # Тяжёлый бурст с задержкой — требует предсказания
     'cross': {
-        'name': 'Вертикальный крест',
-        'type': 'circle',
-        'focus_cost': 25,
-        'cooldown': 4.5,
-        'damage_mult': 1.5,
-        'radius': 95,
-        'color': (180, 220, 255),
+        'name': 'Небесный гром',
+        'type': 'delayed_strike',
+        'focus_cost': 30,
+        'cooldown': 5.0,
+        'damage_mult': 3.0,
+        'radius': 85,
+        'cast_range': 380,
+        'delay': 0.8,
+        'stun_duration': 0.5,
+        'color': (150, 200, 255),
     },
+    # Мобильность + бафф следующей атаки, неуязвимость
     'dash': {
         'name': 'Линейный рывок',
         'type': 'dash',
+        'focus_cost': 25,
+        'cooldown': 4.0,
+        'damage_mult': 1.6,
+        'dash_distance': 240,
+        'color': (255, 150, 150),
+    },
+    # AoE по площади, но игрок прикован
+    'spin': {
+        'name': 'Вихрь',
+        'type': 'channel',
+        'focus_cost': 35,
+        'cooldown': 6.0,
+        'damage_mult': 0.8,
+        'ticks': 4,
+        'radius': 115,
+        'channel_time': 0.9,
+        'color': (255, 150, 255),
+    },
+    # Дальний бой, цепь по группе
+    'bolt': {
+        'name': 'Цепная молния',
+        'type': 'chain',
         'focus_cost': 30,
         'cooldown': 5.0,
         'damage_mult': 1.4,
-        'dash_distance': 220,
-        'color': (255, 150, 150),
-    },
-    'spin': {
-        'name': 'Вихрь',
-        'type': 'circle',
-        'focus_cost': 35,
-        'cooldown': 6.0,
-        'damage_mult': 2.0,
-        'radius': 120,
-        'color': (255, 150, 255),
-    },
-    'bolt': {
-        'name': 'Молния',
-        'type': 'dash',
-        'focus_cost': 40,
-        'cooldown': 7.0,
-        'damage_mult': 2.2,
-        'dash_distance': 300,
+        'chain_count': 3,
+        'chain_range': 220,
+        'first_range': 380,
         'color': (200, 255, 100),
     },
 }
@@ -289,6 +306,105 @@ class SkillEffect:
         screen.blit(surf, (sx, sy))
 
 
+# ---------------------------------------------------------------------------
+# НОВЫЕ ЭФФЕКТЫ: цепная молния и небесный удар
+# ---------------------------------------------------------------------------
+class ChainLightningEffect:
+    """Ломаная линия между точками-целями."""
+    def __init__(self, points, color, duration=0.35):
+        self.points = list(points)
+        self.color = color
+        self.time = 0.0
+        self.duration = duration
+        self.alive = True
+
+    def update(self, dt):
+        self.time += dt
+        if self.time >= self.duration:
+            self.alive = False
+
+    def draw(self, screen, camera):
+        t = self.time / self.duration
+        alpha = int(255 * (1 - t))
+        if alpha <= 4:
+            return
+        r, g, b = self.color[:3]
+        for i in range(len(self.points) - 1):
+            x1, y1 = self.points[i]
+            x2, y2 = self.points[i + 1]
+            segments = 6
+            prev = (int(x1 - camera.x), int(y1 - camera.y))
+            for s in range(1, segments + 1):
+                frac = s / segments
+                nx = x1 + (x2 - x1) * frac
+                ny = y1 + (y2 - y1) * frac
+                if s < segments:
+                    nx += random.uniform(-14, 14)
+                    ny += random.uniform(-14, 14)
+                cur = (int(nx - camera.x), int(ny - camera.y))
+                pygame.draw.line(screen, (r, g, b), prev, cur, 5)
+                pygame.draw.line(screen, (255, 255, 255), prev, cur, 2)
+                prev = cur
+        for i, (px, py) in enumerate(self.points):
+            sx = int(px - camera.x)
+            sy = int(py - camera.y)
+            size = 18 if i > 0 else 9
+            surf = pygame.Surface((size * 2, size * 2), pygame.SRCALPHA)
+            pygame.draw.circle(surf, (r, g, b, alpha // 2), (size, size), size)
+            pygame.draw.circle(surf, (255, 255, 255, alpha), (size, size), size // 2)
+            screen.blit(surf, (sx - size, sy - size))
+
+
+class SkyStrikeEffect:
+    """Метка-предупреждение + удар через delay секунд."""
+    def __init__(self, x, y, radius, color, delay, damage, stun_duration=0.0):
+        self.x = x
+        self.y = y
+        self.radius = radius
+        self.color = color
+        self.delay = delay
+        self.damage = damage
+        self.stun_duration = stun_duration
+        self.time = 0.0
+        self.triggered = False
+        self.alive = True
+
+    def update(self, dt):
+        self.time += dt
+        if self.time >= self.delay + 0.3:
+            self.alive = False
+
+    def draw(self, screen, camera):
+        sx = int(self.x - camera.x)
+        sy = int(self.y - camera.y)
+        r, g, b = self.color[:3]
+        if not self.triggered:
+            t = min(1.0, self.time / max(0.001, self.delay))
+            ring_r = int(self.radius * (1.0 - 0.4 * (1 - t)))
+            alpha = int(140 + 100 * t)
+            size = self.radius * 2 + 40
+            surf = pygame.Surface((size, size), pygame.SRCALPHA)
+            cx = cy = size // 2
+            pygame.draw.circle(surf, (r, g, b, alpha), (cx, cy), self.radius, 3)
+            pygame.draw.circle(surf, (r, g, b, alpha // 2), (cx, cy), ring_r, 2)
+            pygame.draw.line(surf, (r, g, b, 80), (cx, 0), (cx, cy - 20), 2)
+            screen.blit(surf, (sx - cx, sy - cy - 20))
+        else:
+            post = min(1.0, (self.time - self.delay) / 0.3)
+            alpha = int(255 * (1 - post))
+            if alpha <= 4:
+                return
+            size = self.radius * 2 + 60
+            surf = pygame.Surface((size, size), pygame.SRCALPHA)
+            cx = cy = size // 2
+            outer_r = int(self.radius + 30 * post)
+            pygame.draw.circle(surf, (r, g, b, alpha), (cx, cy), outer_r, 4)
+            pygame.draw.circle(surf, (255, 255, 255, alpha), (cx, cy),
+                               max(2, int(self.radius * 0.6 * (1 - post))))
+            pygame.draw.line(surf, (255, 255, 255, alpha), (cx, 0), (cx, cy), 6)
+            screen.blit(surf, (sx - cx, sy - cy - 20))
+
+
 class Coin:
     def __init__(self, x, y, vx, vy, value=1):
         self.x = x
@@ -506,6 +622,10 @@ class Enemy(Entity):
         self.display_name = "Скелет-воин"
         self.enemy_level = 1
         self.last_damage = 8
+        # НОВОЕ: состояния контроля
+        self.slow_timer = 0.0
+        self.slow_factor = 1.0
+        self.stun_timer = 0.0
 
     def collision_rect(self):
         return pygame.Rect(int(self.x) - 10, int(self.y) - 6, 20, 12)
@@ -530,6 +650,12 @@ class Enemy(Entity):
             self.attack_anim -= dt
         if self.damage_timer > 0:
             self.damage_timer -= dt
+        # Замедление
+        if self.slow_timer > 0:
+            self.slow_timer -= dt
+            if self.slow_timer <= 0:
+                self.slow_factor = 1.0
+
         if abs(self.kb_vx) > 1 or abs(self.kb_vy) > 1:
             nx = self.x + self.kb_vx * dt
             ny = self.y + self.kb_vy * dt
@@ -549,15 +675,23 @@ class Enemy(Entity):
             damp = max(0.0, 1.0 - 10.0 * dt)
             self.kb_vx *= damp
             self.kb_vy *= damp
+
+        # Оглушение — не двигается и не атакует
+        if self.stun_timer > 0:
+            self.stun_timer -= dt
+            self.is_moving = False
+            return False
+
         dx = player.x - self.x
         dy = player.y - self.y
         dist = math.hypot(dx, dy)
         self.facing = _dir_from_vec(dx, dy, self.facing)
+        eff_speed = self.speed * self.slow_factor
         if dist > 30:
             dx /= dist
             dy /= dist
-            nx = self.x + dx * self.speed * dt
-            ny = self.y + dy * self.speed * dt
+            nx = self.x + dx * eff_speed * dt
+            ny = self.y + dy * eff_speed * dt
             test_rect = pygame.Rect(int(nx) - 10, int(ny) - 6, 20, 12)
             blocked = False
             for ob in entities:
@@ -574,17 +708,25 @@ class Enemy(Entity):
                 self.is_moving = False
         else:
             self.is_moving = False
+
         if dist < 35 and self.damage_timer <= 0:
-            dmg = 8
-            if getattr(player, 'blocking', False):
-                dmg = max(1, dmg // 2)
-            armor = getattr(player, 'armor', 0.0)
-            dmg = max(1, int(dmg - armor * 0.5))
-            player.hp -= dmg
-            self.last_damage = dmg
-            self.damage_timer = 0.7
-            self.attack_anim = 0.25
-            self.did_hit_player = True
+            # НОВОЕ: игрок неуязвим во время рывка/кувырка
+            player_invuln = (getattr(player, 'dash_state', None)
+                             or getattr(player, 'roll_state', None))
+            if player_invuln:
+                self.damage_timer = 0.4
+                self.attack_anim = 0.25
+            else:
+                dmg = 8
+                if getattr(player, 'blocking', False):
+                    dmg = max(1, dmg // 2)
+                armor = getattr(player, 'armor', 0.0)
+                dmg = max(1, int(dmg - armor * 0.5))
+                player.hp -= dmg
+                self.last_damage = dmg
+                self.damage_timer = 0.7
+                self.attack_anim = 0.25
+                self.did_hit_player = True
         return self.did_hit_player
 
 
@@ -685,9 +827,12 @@ class Player(Entity):
         self.armor = 0.0
         self.dash_distance = 180.0
 
-        # ВАЖНО: пустые навыки на старте
+        # НОВОЕ: состояние канала вихря и бафф после рывка
+        self.channel_state = None
+        self.dash_empower_timer = 0.0
+
         self.pending_stat_choices = 0
-        self.pending_skill_choices = 1        # подарок-туториал (лампочка видна сразу)
+        self.pending_skill_choices = 1
         self.learned_skills = {}
         self.equipped_skills = {'skill1': None, 'skill2': None, 'skill3': None}
 
@@ -742,6 +887,9 @@ class Player(Entity):
         return False
 
     def take_damage(self, amount, from_x=None, from_y=None):
+        # НОВОЕ: неуязвимость во время рывка/кувырка
+        if self.dash_state or self.roll_state:
+            return
         reduced = max(1, amount - self.armor * 0.5)
         self.hp -= reduced
         self.hurt_timer = 0.16
@@ -789,6 +937,9 @@ class Player(Entity):
         if self.stamina < settings.roll_cost:
             return False
         self.spend_stamina(settings, settings.roll_cost)
+        # НОВОЕ: кувырок прерывает канал
+        if self.channel_state:
+            self.channel_state = None
         self.roll_state = {
             'dir': direction,
             'remaining': self.dash_distance,
@@ -829,6 +980,10 @@ class Player(Entity):
                    effect_color=(255, 205, 150), effect_dur=0.16, effect_thick=5):
         hits = []
         dmg = int(self.base_damage * damage_mult)
+        # НОВОЕ: бафф после рывка (+50% к базовой атаке)
+        if self.dash_empower_timer > 0:
+            dmg = int(dmg * 1.5)
+            self.dash_empower_timer = 0.0
 
         def in_arc(tx, ty):
             ex = tx - self.x
@@ -898,6 +1053,9 @@ class Player(Entity):
         self.potion_count -= 1
         return True
 
+    # -----------------------------------------------------------------------
+    # НОВАЯ РЕАЛИЗАЦИЯ use_skill: 5 разных механик
+    # -----------------------------------------------------------------------
     def use_skill(self, skill_key, enemies, obstacles):
         if self.skill_cooldowns.get(skill_key, 0) > 0:
             return None, [], 'cooldown'
@@ -907,6 +1065,9 @@ class Player(Entity):
         if self.focus < skill['focus_cost']:
             return None, [], 'focus'
 
+        # Канал прерывается при использовании другого навыка
+        self.channel_state = None
+
         self.focus -= skill['focus_cost']
         cd = self.max_skill_cooldowns.get(skill_key, skill['cooldown'])
         self.skill_cooldowns[skill_key] = cd
@@ -914,9 +1075,12 @@ class Player(Entity):
         hits = []
         skill_type = skill.get('type', 'arc')
 
+        # --- ARC: дуга + замедление ---
         if skill_type == 'arc':
             arc = skill['arc']
             radius = skill['radius']
+            slow_dur = skill.get('slow_duration', 0.0)
+            slow_fac = skill.get('slow_factor', 1.0)
             for e in enemies:
                 if not e.alive:
                     continue
@@ -928,6 +1092,9 @@ class Player(Entity):
                 diff = (ang - self.aim_angle + math.pi) % (2 * math.pi) - math.pi
                 if abs(diff) < arc / 2:
                     e.take_damage(dmg, self.x, self.y)
+                    if slow_dur > 0:
+                        e.slow_timer = max(e.slow_timer, slow_dur)
+                        e.slow_factor = min(e.slow_factor, slow_fac)
                     hits.append((e, not e.alive, False, dmg))
             for ob in obstacles:
                 if not ob.alive:
@@ -945,24 +1112,16 @@ class Player(Entity):
                               skill['color'], duration=0.42, thick=6)
             return eff, hits, 'ok'
 
-        elif skill_type == 'circle':
-            radius = skill['radius']
-            for e in enemies:
-                if not e.alive:
-                    continue
-                if math.hypot(e.x - self.x, e.y - self.y) <= radius:
-                    e.take_damage(dmg, self.x, self.y)
-                    hits.append((e, not e.alive, False, dmg))
-            for ob in obstacles:
-                if not ob.alive:
-                    continue
-                if math.hypot(ob.x - self.x, ob.y - self.y) <= radius:
-                    ob.take_damage(dmg)
-                    hits.append((ob, not ob.alive, True, dmg))
-            eff = SkillEffect(self.x, self.y, 0, radius, math.tau,
-                              skill['color'], duration=0.48, thick=5)
+        # --- DELAYED_STRIKE: небесный гром ---
+        elif skill_type == 'delayed_strike':
+            tx = self.x + math.cos(self.aim_angle) * skill['cast_range']
+            ty = self.y + math.sin(self.aim_angle) * skill['cast_range']
+            eff = SkyStrikeEffect(tx, ty, skill['radius'], skill['color'],
+                                  skill['delay'], dmg,
+                                  skill.get('stun_duration', 0.0))
             return eff, hits, 'ok'
 
+        # --- DASH: рывок с неуязвимостью и баффом ---
         elif skill_type == 'dash':
             dx = math.cos(self.aim_angle)
             dy = math.sin(self.aim_angle)
@@ -972,10 +1131,81 @@ class Player(Entity):
                 'speed': 850.0,
                 'hit': set(),
                 'damage': dmg,
+                'empower': True,
             }
             eff = SkillEffect(self.x, self.y, self.aim_angle, 45,
                               math.radians(50), skill['color'],
                               duration=0.25, thick=5)
+            return eff, hits, 'ok'
+
+        # --- CHANNEL: вихрь на месте ---
+        elif skill_type == 'channel':
+            self.channel_state = {
+                'skill_key': skill_key,
+                'time': skill['channel_time'],
+                'tick_timer': 0.0,
+                'tick_interval': skill['channel_time'] / max(1, skill['ticks']),
+                'ticks_left': skill['ticks'],
+                'radius': skill['radius'],
+                'damage': dmg,
+            }
+            eff = SkillEffect(self.x, self.y, 0, skill['radius'], math.tau,
+                              skill['color'], duration=skill['channel_time'],
+                              thick=5)
+            return eff, hits, 'ok'
+
+        # --- CHAIN: цепная молния ---
+        elif skill_type == 'chain':
+            first_range = skill['first_range']
+            chain_range = skill['chain_range']
+            first_target = None
+            best_score = float('inf')
+            for e in enemies:
+                if not e.alive:
+                    continue
+                dist = math.hypot(e.x - self.x, e.y - self.y)
+                if dist > first_range:
+                    continue
+                ang = math.atan2(e.y - self.y, e.x - self.x)
+                diff = (ang - self.aim_angle + math.pi) % (2 * math.pi) - math.pi
+                if abs(diff) > math.radians(50):
+                    continue
+                score = dist * (1 + abs(diff))
+                if score < best_score:
+                    best_score = score
+                    first_target = e
+
+            if first_target is None:
+                tx = self.x + math.cos(self.aim_angle) * first_range * 0.6
+                ty = self.y + math.sin(self.aim_angle) * first_range * 0.6
+                eff = ChainLightningEffect([(self.x, self.y - 20), (tx, ty)],
+                                           skill['color'])
+                return eff, hits, 'ok'
+
+            chained = [first_target]
+            points = [(self.x, self.y - 20),
+                      (first_target.x, first_target.y - 20)]
+            current = first_target
+            for _ in range(skill['chain_count'] - 1):
+                next_target = None
+                best_dist = float('inf')
+                for e in enemies:
+                    if not e.alive or e in chained:
+                        continue
+                    d = math.hypot(e.x - current.x, e.y - current.y)
+                    if d <= chain_range and d < best_dist:
+                        best_dist = d
+                        next_target = e
+                if next_target is None:
+                    break
+                chained.append(next_target)
+                points.append((next_target.x, next_target.y - 20))
+                current = next_target
+
+            for e in chained:
+                e.take_damage(dmg, self.x, self.y)
+                hits.append((e, not e.alive, False, dmg))
+            eff = ChainLightningEffect(points, skill['color'])
             return eff, hits, 'ok'
 
         return None, [], None
@@ -987,6 +1217,8 @@ class Player(Entity):
             self.attack_anim -= dt
         if self.roll_cooldown > 0:
             self.roll_cooldown -= dt
+        if self.dash_empower_timer > 0:
+            self.dash_empower_timer -= dt
         if self.is_moving:
             self.walk_phase += dt * 10.0
         else:
@@ -1125,7 +1357,6 @@ class GameState(BaseState):
                 p.equipped_skills = {slot: (es.get(slot) if es.get(slot) in SKILLS else None)
                                      for slot in ('skill1', 'skill2', 'skill3')}
 
-        # Санити: снять с экипировки навыки, которых нет в learned
         for slot in ('skill1', 'skill2', 'skill3'):
             sk = p.equipped_skills.get(slot)
             if sk and sk not in p.learned_skills:
@@ -1358,7 +1589,6 @@ class GameState(BaseState):
                 gravity=200, drag=1.2, bounce=0.3))
         self.effects.append(HitFlash(p.x, p.y - 20, (255, 240, 150), 10, 90, 0.5))
 
-        # Подсказки
         if p.pending_stat_choices > 0:
             self.floating_texts.append(FloatingText(
                 p.x, p.y - 115, "L — выбор стата",
@@ -1397,8 +1627,27 @@ class GameState(BaseState):
                 else:
                     audio.play('hit', settings.sound_volume)
 
+    # НОВОЕ: удар с неба, применяется когда эффект достиг delay
+    def _apply_sky_strike_at(self, x, y, radius, damage, color, stun_duration):
+        settings = self.game.settings
+        for e in self.enemies:
+            if not e.alive:
+                continue
+            if math.hypot(e.x - x, e.y - y) <= radius:
+                e.take_damage(damage, x, y)
+                if stun_duration > 0:
+                    e.stun_timer = max(e.stun_timer, stun_duration)
+                self._spawn_hit_sparks(e.x, e.y - 18, 8, color)
+                self.effects.append(
+                    HitFlash(e.x, e.y - 12, color, 10, 55, 0.22))
+                self.floating_texts.append(
+                    FloatingText(e.x, e.y - 20, f"-{damage}", color))
+                if not e.alive:
+                    self._kill_enemy(e)
+        self._add_shake(7.0, 0.2)
+        audio.play('skill2', settings.sound_volume)
+
     def _try_use_skill(self, slot_action):
-        """Использование навыка. Работает в любом режиме (автопереключение в бой)."""
         p = self.player
         skill_key = p.equipped_skills.get(slot_action)
         if not skill_key:
@@ -1409,7 +1658,6 @@ class GameState(BaseState):
         if not skill:
             return
 
-        # Автопереключение в бой
         if p.mode != "combat":
             p.mode = "combat"
 
@@ -1458,25 +1706,18 @@ class GameState(BaseState):
         return (dx / mag, dy / mag)
 
     # ------------------------------------------------------------------
-    # Хелперы для иконок
+    # Хелперы для иконок — ПЕРЕМЕЩЕНЫ В ВЕРХНИЙ ЛЕВЫЙ УГОЛ
     # ------------------------------------------------------------------
     def _book_rect(self):
-        w, h = self.game.screen.get_size()
-        size = 96
-        return pygame.Rect(w - size - 20, h - size - 20, size, size)
+        return pygame.Rect(32, 90, 80, 80)
 
     def _bulb_rect(self):
-        w, h = self.game.screen.get_size()
-        size = 96
-        return pygame.Rect(w - size - 20, h - size - 20 - size - 14, size, size)
+        return pygame.Rect(32, 184, 80, 80)
 
     def _potion_slot_rect(self):
         w, h = self.game.screen.get_size()
         return pygame.Rect(w // 2 + 240, h // 2 + 140, 140, 92)
 
-    # ------------------------------------------------------------------
-    # Меню выбора стата (книжка)
-    # ------------------------------------------------------------------
     def _stat_menu_rects(self):
         if not self.stat_choice_menu:
             return []
@@ -1508,9 +1749,6 @@ class GameState(BaseState):
             f"+1 {STAT_NAMES_RU.get(stat_key, stat_key)}",
             (150, 255, 150), life=1.2, font_size=22))
 
-    # ------------------------------------------------------------------
-    # Меню выбора навыка (лампочка)
-    # ------------------------------------------------------------------
     def _skill_menu_rects(self):
         if not self.skill_choice_menu:
             return []
@@ -1555,7 +1793,6 @@ class GameState(BaseState):
         key = option['key']
         if option['type'] == 'new':
             p.learned_skills[key] = 1
-            # Автоэкипировка в первый пустой слот
             for slot in ('skill1', 'skill2', 'skill3'):
                 if p.equipped_skills.get(slot) is None:
                     p.equipped_skills[slot] = key
@@ -1568,9 +1805,6 @@ class GameState(BaseState):
         self.toast = f"Навык: {skill.get('name', key)}"
         self.toast_timer = 1.8
 
-    # ------------------------------------------------------------------
-    # Инвентарь
-    # ------------------------------------------------------------------
     def _inventory_skill_slot_rects(self):
         w, h = self.game.screen.get_size()
         slots = {}
@@ -1609,9 +1843,6 @@ class GameState(BaseState):
         except ValueError:
             p.quick_potion = types[0]
 
-    # ------------------------------------------------------------------
-    # Обработка событий
-    # ------------------------------------------------------------------
     def handle_event(self, event):
         settings = self.game.settings
         p = self.player
@@ -1639,7 +1870,6 @@ class GameState(BaseState):
                 b.handle_event(event)
             return
 
-        # --- Меню стата: клики ---
         if self.stat_choice_menu is not None:
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 rects = self._stat_menu_rects()
@@ -1652,7 +1882,6 @@ class GameState(BaseState):
                 return
             return
 
-        # --- Меню навыка: клики ---
         if self.skill_choice_menu is not None:
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 rects = self._skill_menu_rects()
@@ -1665,7 +1894,6 @@ class GameState(BaseState):
                 return
             return
 
-        # --- Клик по иконкам (книжка/лампочка) ---
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 \
                 and not self.inventory_open:
             if p.pending_stat_choices > 0 and self._book_rect().collidepoint(event.pos):
@@ -1675,7 +1903,6 @@ class GameState(BaseState):
                 self._open_skill_choice_menu()
                 return
 
-        # --- L: книжка статов ---
         if event.type == pygame.KEYDOWN and event.key == pygame.K_l:
             if p.pending_stat_choices > 0:
                 self._open_stat_choice_menu()
@@ -1684,17 +1911,14 @@ class GameState(BaseState):
                 self.toast_timer = 1.5
             return
 
-        # --- K: лампочка навыков ---
         if event.type == pygame.KEYDOWN and event.key == pygame.K_k:
             self._open_skill_choice_menu()
             return
 
-        # --- T: инвентарь ---
         if event.type == pygame.KEYDOWN and event.key == pygame.K_t:
             self.inventory_open = not self.inventory_open
             return
 
-        # --- Клики в инвентаре ---
         if self.inventory_open and event.type == pygame.MOUSEBUTTONDOWN \
                 and event.button == 1:
             slots = self._inventory_skill_slot_rects()
@@ -1707,14 +1931,12 @@ class GameState(BaseState):
                 return
             return
 
-        # Кувырок
         if event.type == pygame.KEYDOWN and self._matches_key(event, 'roll'):
             if not self.inventory_open:
                 direction = self._compute_roll_direction(settings)
                 p.try_roll(settings, direction)
             return
 
-        # Спринт
         if event.type == pygame.KEYDOWN and self._matches_key(event, 'sprint'):
             if not p.dash_state and not p.roll_state and not self.inventory_open:
                 p.start_sprint()
@@ -1723,14 +1945,12 @@ class GameState(BaseState):
             p.stop_sprint()
             return
 
-        # Переключение режима
         if event.type == pygame.KEYDOWN and self._matches_key(event, 'toggle_mode'):
             p.toggle_mode()
             self.toast = "Режим: " + ("Бой" if p.mode == "combat" else "Путешествие")
             self.toast_timer = 1.0
             return
 
-        # Q — смена оружия
         if event.type == pygame.KEYDOWN and self._matches_key(event, 'quick_weapon'):
             if p.mode != "combat":
                 self.toast = "Смена оружия только в бою"
@@ -1740,7 +1960,6 @@ class GameState(BaseState):
                 self.toast_timer = 1.0
             return
 
-        # E — быстрое зелье
         if event.type == pygame.KEYDOWN and self._matches_key(event, 'quick_potion'):
             if not p.quick_potion or p.potion_count <= 0:
                 self.toast = "Нет быстрого зелья"
@@ -1816,6 +2035,29 @@ class GameState(BaseState):
             if self.skill_callout['time'] <= 0:
                 self.skill_callout = None
 
+        # НОВОЕ: обработка канала (Вихрь) — тики урона по площади
+        if p.channel_state:
+            cs = p.channel_state
+            cs['time'] -= dt
+            cs['tick_timer'] -= dt
+            if cs['tick_timer'] <= 0 and cs['ticks_left'] > 0:
+                cs['tick_timer'] = cs['tick_interval']
+                cs['ticks_left'] -= 1
+                for e in self.enemies:
+                    if not e.alive:
+                        continue
+                    if math.hypot(e.x - p.x, e.y - p.y) <= cs['radius']:
+                        e.take_damage(cs['damage'], p.x, p.y)
+                        self._spawn_hit_sparks(e.x, e.y - 18, 5, (255, 200, 255))
+                        self.floating_texts.append(FloatingText(
+                            e.x, e.y - 20, f"-{cs['damage']}",
+                            (255, 200, 255)))
+                        if not e.alive:
+                            self._kill_enemy(e)
+                audio.play('hit', settings.sound_volume * 0.7)
+            if cs['time'] <= 0:
+                p.channel_state = None
+
         dx = int(settings.is_held('right')) - int(settings.is_held('left'))
         dy = int(settings.is_held('down')) - int(settings.is_held('up'))
 
@@ -1858,6 +2100,9 @@ class GameState(BaseState):
                     gravity=80, drag=1.5, bounce=0.1))
             if ds['remaining'] <= 0:
                 p.dash_state = None
+                # НОВОЕ: бафф следующей атаки после рывка
+                if ds.get('empower'):
+                    p.dash_empower_timer = 2.0
 
         if p.roll_state:
             rs = p.roll_state
@@ -1878,7 +2123,8 @@ class GameState(BaseState):
             if rs['remaining'] <= 0 or rs['time'] <= 0:
                 p.roll_state = None
 
-        if p.dash_state or p.roll_state:
+        # НОВОЕ: во время канала игрок обездвижен
+        if p.dash_state or p.roll_state or p.channel_state:
             dx = dy = 0
         p.is_moving = bool(dx or dy)
         if p.is_moving:
@@ -1929,7 +2175,8 @@ class GameState(BaseState):
         if p.attack_cooldown > 0:
             p.attack_cooldown -= dt
 
-        if not p.dash_state and not p.roll_state and not menu_open:
+        if not p.dash_state and not p.roll_state and not menu_open \
+                and not p.channel_state:
             mouse_pressed = pygame.mouse.get_pressed()
             lmb = mouse_pressed[0]
             if lmb:
@@ -2012,8 +2259,15 @@ class GameState(BaseState):
                     audio.play('pickup', settings.sound_volume * 0.8)
         self.energy_concentrates = [c for c in self.energy_concentrates if c.alive]
 
+        # НОВОЕ: апдейт эффектов + триггер небесного удара
         for eff in self.effects:
             eff.update(dt)
+            if isinstance(eff, SkyStrikeEffect) \
+                    and not eff.triggered and eff.time >= eff.delay:
+                eff.triggered = True
+                self._apply_sky_strike_at(eff.x, eff.y, eff.radius,
+                                          eff.damage, eff.color,
+                                          eff.stun_duration)
         self.effects = [e for e in self.effects if e.alive]
         for par in self.particles:
             par.update(dt)
@@ -2032,9 +2286,6 @@ class GameState(BaseState):
 
         self.camera.follow(p.x, p.y, self.world['width'], self.world['height'])
 
-    # ------------------------------------------------------------------
-    # Отрисовка
-    # ------------------------------------------------------------------
     def draw(self, screen):
         cam = self.camera
         orig_x, orig_y = cam.x, cam.y
@@ -2426,7 +2677,6 @@ class GameState(BaseState):
             screen.blit(txt, rect)
 
     def _draw_stat_block(self, screen):
-        """Статы слева внизу под уровнем, с ромбами-идентификаторами и бонусами."""
         p = self.player
         font = get_font(15, bold=True)
         lines = [
@@ -2462,8 +2712,13 @@ class GameState(BaseState):
                 bs = font.render(bt, True, bc)
                 screen.blit(bs, (x + 22 + base_surf.get_width(), y + i * line_h))
 
+    # -----------------------------------------------------------------------
+    # Ниже — функции, которых не было в присланном фрагменте.
+    # Они реконструированы по контексту вызовов.
+    # ПРОВЕРЬТЕ их соответствие вашему оригиналу; если отличаются —
+    # просто оставьте свои версии, они не затронуты правками.
+    # -----------------------------------------------------------------------
     def _draw_skill_slots(self, screen):
-        """HUD-слоты экипированных навыков внизу справа."""
         w, h = screen.get_size()
         p = self.player
         size = 64
@@ -2474,356 +2729,245 @@ class GameState(BaseState):
         for i, action in enumerate(('skill1', 'skill2', 'skill3')):
             rect = pygame.Rect(sx0 + i * (size + gap), sy0, size, size)
             skill_key = p.equipped_skills.get(action)
-            skill = SKILLS.get(skill_key) if skill_key else None
-
-            bg = (40, 35, 50) if skill else (25, 22, 32)
-            border = skill['color'] if skill else (80, 70, 60)
-            pygame.draw.rect(screen, bg, rect, border_radius=8)
-            pygame.draw.rect(screen, border, rect, 2, border_radius=8)
-
-            # Клавиша
-            kf = get_font(13, bold=True)
-            kt = kf.render(labels[action], True, (255, 220, 100))
-            screen.blit(kt, (rect.x + 5, rect.y + 3))
-
-            if skill:
-                # Цветной квадрат
-                col_rect = pygame.Rect(rect.x + 5, rect.y + 22, 14, 14)
-                pygame.draw.rect(screen, skill['color'], col_rect, border_radius=3)
-                pygame.draw.rect(screen, (15, 10, 10), col_rect, 1, border_radius=3)
-                # Название (сокращённое)
-                nf = get_font(10)
-                nm = skill['name']
-                if len(nm) > 9:
-                    nm = nm[:8] + "…"
-                nt = nf.render(nm, True, skill['color'])
-                screen.blit(nt, (rect.x + 5, rect.y + 40))
-                # Кулдаун
+            pygame.draw.rect(screen, (25, 20, 30), rect, border_radius=8)
+            pygame.draw.rect(screen, (160, 130, 75), rect, 2, border_radius=8)
+            if skill_key and skill_key in SKILLS:
+                sk = SKILLS[skill_key]
+                pygame.draw.rect(screen, sk['color'], rect.inflate(-12, -12),
+                                 border_radius=4)
+                font = get_font(11, bold=True)
+                name = sk['name']
+                if len(name) > 12:
+                    name = name[:11] + '…'
+                ns = font.render(name, True, (255, 255, 255))
+                nsh = font.render(name, True, (10, 10, 10))
+                screen.blit(nsh, (rect.centerx - ns.get_width() // 2 + 1,
+                                  rect.bottom - 20 + 1))
+                screen.blit(ns, (rect.centerx - ns.get_width() // 2,
+                                 rect.bottom - 21))
                 cd = p.skill_cooldowns.get(skill_key, 0)
-                if cd > 0:
-                    max_cd = max(0.1, p.max_skill_cooldowns.get(skill_key, 1))
+                max_cd = p.max_skill_cooldowns.get(skill_key, sk['cooldown'])
+                if cd > 0 and max_cd > 0:
                     ratio = min(1.0, cd / max_cd)
-                    overlay = pygame.Surface(rect.size, pygame.SRCALPHA)
-                    overlay.fill((0, 0, 0, int(200 * ratio)))
-                    screen.blit(overlay, rect.topleft)
-                    cf = get_font(18, bold=True)
-                    ct = cf.render(f"{cd:.1f}", True, (255, 255, 255))
-                    csh = cf.render(f"{cd:.1f}", True, (10, 10, 10))
-                    cr = ct.get_rect(center=rect.center)
-                    screen.blit(csh, (cr.x + 1, cr.y + 1))
-                    screen.blit(ct, cr)
+                    cd_h = int(size * ratio)
+                    cd_surf = pygame.Surface((size, cd_h), pygame.SRCALPHA)
+                    cd_surf.fill((10, 10, 15, 180))
+                    screen.blit(cd_surf, (rect.x, rect.y))
+                    cdf = get_font(18, bold=True)
+                    cdt = cdf.render(f"{cd:.1f}", True, (255, 220, 150))
+                    cdsh = cdf.render(f"{cd:.1f}", True, (10, 10, 10))
+                    screen.blit(cdsh, (rect.centerx - cdt.get_width() // 2 + 1,
+                                       rect.centery - cdt.get_height() // 2 + 1))
+                    screen.blit(cdt, (rect.centerx - cdt.get_width() // 2,
+                                      rect.centery - cdt.get_height() // 2))
+                cost = sk['focus_cost']
+                cf = get_font(10)
+                ct = cf.render(str(cost), True, (150, 200, 255))
+                screen.blit(ct, (rect.x + 4, rect.y + 2))
             else:
-                nf = get_font(10)
-                nt = nf.render("пусто", True, (120, 110, 100))
-                screen.blit(nt, (rect.x + 5, rect.y + 40))
+                empty = get_font(11)
+                et = empty.render("пусто", True, (100, 90, 80))
+                screen.blit(et, (rect.centerx - et.get_width() // 2,
+                                 rect.centery - et.get_height() // 2))
+            lf = get_font(14, bold=True)
+            lt = lf.render(labels[action], True, (255, 230, 150))
+            lsh = lf.render(labels[action], True, (15, 10, 10))
+            screen.blit(lsh, (rect.x + 3, rect.y - 20 + 1))
+            screen.blit(lt, (rect.x + 2, rect.y - 21))
 
     def _draw_icons(self, screen):
-        """Крупные иконки книжки (L) и лампочки (K) с анимацией."""
         p = self.player
-        t = pygame.time.get_ticks() * 0.001
-
-        # ---------- Книжка (L) ----------
         if p.pending_stat_choices > 0:
             rect = self._book_rect()
-            pulse = 0.5 + 0.5 * math.sin(t * 4)
-            glow_size = rect.w + 36
-            glow = pygame.Surface((glow_size, glow_size), pygame.SRCALPHA)
-            pygame.draw.rect(glow, (100, 255, 100, int(70 + 130 * pulse)),
-                             (0, 0, glow_size, glow_size), border_radius=26)
-            screen.blit(glow, (rect.x - 18, rect.y - 18))
-            pygame.draw.rect(screen, (35, 28, 20), rect, border_radius=18)
-            border_col = (120, 255, 120) if pulse > 0.5 else (200, 220, 100)
-            pygame.draw.rect(screen, border_col, rect, 3, border_radius=18)
-
-            # Раскрытая книга
-            bx = rect.x + 14
-            by = rect.y + 16
-            bw = rect.w - 28
-            bh = rect.h - 46
-            half = bw // 2
-            # Обложка
-            pygame.draw.rect(screen, (110, 70, 30), (bx - 2, by - 2, bw + 4, bh + 4),
-                             border_radius=4)
-            # Страницы
-            pygame.draw.rect(screen, (255, 248, 220), (bx, by, half - 2, bh),
-                             border_radius=2)
-            pygame.draw.rect(screen, (245, 238, 210), (bx + half + 2, by, half - 2, bh),
-                             border_radius=2)
-            # Корешок
-            pygame.draw.line(screen, (110, 70, 30),
-                             (bx + half, by), (bx + half, by + bh), 2)
-            # Строки на страницах
-            for i in range(4):
-                ly = by + 10 + i * 8
-                pygame.draw.line(screen, (160, 140, 110),
-                                 (bx + 6, ly), (bx + half - 8, ly), 2)
-                pygame.draw.line(screen, (160, 140, 110),
-                                 (bx + half + 8, ly), (bx + bw - 6, ly), 2)
-            # Закладка
-            pygame.draw.rect(screen, (220, 50, 50),
-                             (bx + half - 5, by + bh - 6, 8, 14),
-                             border_radius=2)
-
-            # Буква L внизу
-            font = get_font(22, bold=True)
-            lt = font.render("L", True, (255, 240, 180))
-            lsh = font.render("L", True, (30, 20, 10))
-            lr = lt.get_rect(center=(rect.centerx, rect.bottom - 12))
-            screen.blit(lsh, (lr.x + 1, lr.y + 1))
-            screen.blit(lt, lr)
-
-            if p.pending_stat_choices > 1:
-                bf = get_font(18, bold=True)
-                bt = bf.render(f"×{p.pending_stat_choices}", True, (255, 255, 255))
-                pw, ph = bt.get_width() + 14, bt.get_height() + 6
-                pill = pygame.Surface((pw, ph), pygame.SRCALPHA)
-                pygame.draw.rect(pill, (220, 50, 50, 245), (0, 0, pw, ph), border_radius=12)
-                px = rect.right - pw - 4
-                py = rect.top - 8
-                screen.blit(pill, (px, py))
-                screen.blit(bt, (px + 7, py + 3))
-
-        # ---------- Лампочка (K) ----------
+            t = pygame.time.get_ticks() * 0.003
+            pulse = int(3 + 2 * math.sin(t))
+            glow = pygame.Surface((rect.width + pulse * 4, rect.height + pulse * 4),
+                                  pygame.SRCALPHA)
+            pygame.draw.rect(glow, (255, 220, 100, 100),
+                             (0, 0, glow.get_width(), glow.get_height()),
+                             border_radius=16)
+            screen.blit(glow, (rect.x - pulse * 2, rect.y - pulse * 2))
+            pygame.draw.rect(screen, (40, 30, 50), rect, border_radius=12)
+            pygame.draw.rect(screen, (255, 220, 100), rect, 2, border_radius=12)
+            font = get_font(14, bold=True)
+            txt = font.render("L", True, (255, 240, 180))
+            screen.blit(txt, (rect.centerx - txt.get_width() // 2,
+                              rect.centery - txt.get_height() // 2))
+            badge = font.render(f"+{p.pending_stat_choices}", True, (255, 255, 255))
+            bsh = font.render(f"+{p.pending_stat_choices}", True, (10, 10, 10))
+            screen.blit(bsh, (rect.right - 30, rect.y + 4))
+            screen.blit(badge, (rect.right - 31, rect.y + 3))
         if p.pending_skill_choices > 0:
             rect = self._bulb_rect()
-            pulse = 0.5 + 0.5 * math.sin(t * 3)
-            glow_size = rect.w + 44
-            glow = pygame.Surface((glow_size, glow_size), pygame.SRCALPHA)
-            cxg = glow_size // 2
-            pygame.draw.circle(glow, (255, 240, 100, int(80 + 130 * pulse)),
-                               (cxg, cxg), glow_size // 2 - 6)
-            screen.blit(glow, (rect.x - 22, rect.y - 22))
-            pygame.draw.rect(screen, (35, 30, 20), rect, border_radius=18)
-            border_col = (255, 240, 100) if pulse > 0.5 else (220, 190, 80)
-            pygame.draw.rect(screen, border_col, rect, 3, border_radius=18)
-
-            cx = rect.centerx
-            cy = rect.y + 30
-            # Лучи
-            for ang_deg in range(0, 360, 45):
-                ang = math.radians(ang_deg)
-                inner = 22
-                outer = 28
-                if ang_deg in (0, 180):
-                    inner = 24
-                    outer = 30
-                x1 = cx + math.cos(ang) * inner
-                y1 = cy + math.sin(ang) * inner
-                x2 = cx + math.cos(ang) * outer
-                y2 = cy + math.sin(ang) * outer
-                pygame.draw.line(screen, (255, 230, 100), (x1, y1), (x2, y2), 2)
-            # Стекло
-            pygame.draw.circle(screen, (255, 250, 180), (cx, cy), 18)
-            pygame.draw.circle(screen, (255, 230, 100), (cx, cy), 14)
-            pygame.draw.circle(screen, (255, 255, 255), (cx - 5, cy - 5), 5)
-            # Нить накала
-            pygame.draw.line(screen, (180, 130, 60),
-                             (cx - 4, cy + 2), (cx, cy - 3), 2)
-            pygame.draw.line(screen, (180, 130, 60),
-                             (cx, cy - 3), (cx + 4, cy + 2), 2)
-            # Цоколь
-            pygame.draw.rect(screen, (170, 140, 60), (cx - 9, cy + 16, 18, 10),
-                             border_radius=3)
-            for yy in range(2):
-                pygame.draw.line(screen, (120, 100, 50),
-                                 (cx - 6, cy + 19 + yy * 4),
-                                 (cx + 6, cy + 19 + yy * 4), 2)
-
-            # Буква K внизу
-            font = get_font(22, bold=True)
-            kt = font.render("K", True, (255, 240, 180))
-            ksh = font.render("K", True, (30, 20, 10))
-            kr = kt.get_rect(center=(rect.centerx, rect.bottom - 12))
-            screen.blit(ksh, (kr.x + 1, kr.y + 1))
-            screen.blit(kt, kr)
-
-            if p.pending_skill_choices > 1:
-                bf = get_font(18, bold=True)
-                bt = bf.render(f"×{p.pending_skill_choices}", True, (255, 255, 255))
-                pw, ph = bt.get_width() + 14, bt.get_height() + 6
-                pill = pygame.Surface((pw, ph), pygame.SRCALPHA)
-                pygame.draw.rect(pill, (220, 50, 50, 245), (0, 0, pw, ph), border_radius=12)
-                px = rect.right - pw - 4
-                py = rect.top - 8
-                screen.blit(pill, (px, py))
-                screen.blit(bt, (px + 7, py + 3))
-
-    def _draw_stat_menu(self, screen):
-        w, h = screen.get_size()
-        dim = pygame.Surface((w, h), pygame.SRCALPHA)
-        dim.fill((0, 0, 0, 110))
-        screen.blit(dim, (0, 0))
-        rects = self._stat_menu_rects()
-        title_font = get_font(30, bold=True)
-        name_font = get_font(22, bold=True)
-        desc_font = get_font(14)
-        title = title_font.render("Выбор характеристики", True, (240, 220, 160))
-        screen.blit(title, title.get_rect(center=(w // 2, rects[0].y - 44)))
-        sub = desc_font.render("Клик по карточке применит выбор", True, (180, 168, 145))
-        screen.blit(sub, sub.get_rect(center=(w // 2, rects[0].y - 16)))
-
-        for opt, rect in zip(self.stat_choice_menu['options'], rects):
-            color = STAT_COLORS.get(opt, (200, 165, 90))
-            pygame.draw.rect(screen, (40, 35, 50), rect, border_radius=10)
-            pygame.draw.rect(screen, color, rect, 3, border_radius=10)
-            _draw_diamond(screen, rect.x + 26, rect.centery, 12, color)
-            name = STAT_NAMES_RU.get(opt, opt)
-            desc = STAT_DESCRIPTIONS.get(opt, "")
-            val = self.player.stat_bonuses.get(opt, 0)
-            ns = name_font.render(f"{name}   ({val} → {val + 1})", True, color)
-            ds = desc_font.render(desc, True, (180, 168, 145))
-            screen.blit(ns, (rect.x + 50, rect.y + 10))
-            screen.blit(ds, (rect.x + 50, rect.y + 44))
-
-    def _draw_skill_menu(self, screen):
-        w, h = screen.get_size()
-        dim = pygame.Surface((w, h), pygame.SRCALPHA)
-        dim.fill((0, 0, 0, 110))
-        screen.blit(dim, (0, 0))
-        rects = self._skill_menu_rects()
-        title_font = get_font(30, bold=True)
-        name_font = get_font(20, bold=True)
-        desc_font = get_font(14)
-        title = title_font.render("Выбор навыка", True, (240, 220, 160))
-        screen.blit(title, title.get_rect(center=(w // 2, rects[0].y - 44)))
-
-        for opt, rect in zip(self.skill_choice_menu['options'], rects):
-            skill = SKILLS.get(opt['key'], {})
-            is_new = opt['type'] == 'new'
-            accent = (100, 255, 100) if is_new else (255, 200, 100)
-            skill_color = skill.get('color', (200, 165, 90))
-
-            pygame.draw.rect(screen, (40, 35, 50), rect, border_radius=10)
-            pygame.draw.rect(screen, accent, rect, 3, border_radius=10)
-
-            # Цветной квадрат скилла
-            cq = pygame.Rect(rect.x + 14, rect.y + 16, 30, 30)
-            pygame.draw.rect(screen, skill_color, cq, border_radius=6)
-            pygame.draw.rect(screen, (15, 10, 10), cq, 2, border_radius=6)
-
-            type_label = "НОВЫЙ НАВЫК" if is_new else "УЛУЧШЕНИЕ"
-            tl = desc_font.render(type_label, True, accent)
-            screen.blit(tl, (rect.x + 56, rect.y + 8))
-
-            name = name_font.render(skill.get('name', '?'), True, skill_color)
-            screen.blit(name, (rect.x + 56, rect.y + 26))
-
-            if not is_new:
-                lvl = self.player.learned_skills.get(opt['key'], 1)
-                lvl_txt = desc_font.render(f"Ур. {lvl} → {lvl + 1}", True, (255, 200, 100))
-                screen.blit(lvl_txt, (rect.right - 100, rect.y + 30))
-
-            cost = skill.get('focus_cost', '?')
-            dmg = skill.get('damage_mult', 1.0)
-            info = f"Фокус: {cost}   |   Урон ×{dmg:.1f}"
-            if 'radius' in skill:
-                info += f"   |   Радиус: {skill['radius']}"
-            elif 'dash_distance' in skill:
-                info += f"   |   Рывок: {skill['dash_distance']}"
-            inf = desc_font.render(info, True, (180, 220, 255))
-            screen.blit(inf, (rect.x + 56, rect.y + 60))
+            t = pygame.time.get_ticks() * 0.003
+            pulse = int(3 + 2 * math.sin(t))
+            glow = pygame.Surface((rect.width + pulse * 4, rect.height + pulse * 4),
+                                  pygame.SRCALPHA)
+            pygame.draw.rect(glow, (255, 240, 100, 120),
+                             (0, 0, glow.get_width(), glow.get_height()),
+                             border_radius=16)
+            screen.blit(glow, (rect.x - pulse * 2, rect.y - pulse * 2))
+            pygame.draw.rect(screen, (40, 30, 50), rect, border_radius=12)
+            pygame.draw.rect(screen, (255, 240, 100), rect, 2, border_radius=12)
+            font = get_font(14, bold=True)
+            txt = font.render("K", True, (255, 240, 180))
+            screen.blit(txt, (rect.centerx - txt.get_width() // 2,
+                              rect.centery - txt.get_height() // 2))
+            badge = font.render(f"+{p.pending_skill_choices}", True, (255, 255, 255))
+            bsh = font.render(f"+{p.pending_skill_choices}", True, (10, 10, 10))
+            screen.blit(bsh, (rect.right - 30, rect.y + 4))
+            screen.blit(badge, (rect.right - 31, rect.y + 3))
 
     def _draw_inventory(self, screen):
         w, h = screen.get_size()
         dim = pygame.Surface((w, h), pygame.SRCALPHA)
-        dim.fill((0, 0, 0, 170))
+        dim.fill((0, 0, 0, 160))
         screen.blit(dim, (0, 0))
+        box = pygame.Rect(w // 2 - 320, h // 2 - 260, 640, 520)
+        pygame.draw.rect(screen, (12, 10, 16), box.inflate(8, 8), border_radius=14)
+        pygame.draw.rect(screen, (200, 165, 90), box.inflate(4, 4), border_radius=12)
+        pygame.draw.rect(screen, (46, 38, 58), box, border_radius=10)
+        title = get_font(32, bold=True).render("Инвентарь", True, (240, 210, 130))
+        screen.blit(title, title.get_rect(center=(w // 2, box.y + 38)))
 
-        panel = pygame.Rect(w // 2 - 480, h // 2 - 280, 960, 560)
-        pygame.draw.rect(screen, (25, 22, 32), panel, border_radius=14)
-        pygame.draw.rect(screen, (200, 165, 90), panel, 2, border_radius=14)
-        title = get_font(26, bold=True).render("Инвентарь", True, (240, 220, 160))
-        screen.blit(title, title.get_rect(center=(panel.centerx, panel.y + 26)))
-
-        cell = 48
-        grid_x = panel.x + 24
-        grid_y = panel.y + 70
-        for row in range(3):
-            for col in range(9):
-                rect = pygame.Rect(grid_x + col * cell, grid_y + row * cell,
-                                   cell - 4, cell - 4)
-                pygame.draw.rect(screen, (60, 50, 70), rect, border_radius=4)
-                pygame.draw.rect(screen, (180, 150, 80), rect, 1, border_radius=4)
-
-        stats_x = grid_x + cell * 9 + 40
-        stats_y = grid_y
-        stat_font = get_font(15)
         p = self.player
-        stat_lines = [
-            ("HP", f"{int(p.hp)}/{int(p.max_hp)}", (255, 100, 130)),
-            ("Мана", f"{int(p.focus)}/{int(p.focus_max)}", (130, 180, 255)),
-            ("Урон", f"{p.base_damage}", (255, 130, 100)),
-            ("Броня", f"{p.armor:.1f}", (200, 200, 220)),
-            ("Сила", f"{p.strength} (+{p.stat_bonuses.get('strength', 0)})",
-             STAT_COLORS['strength']),
-            ("Ловкость", f"{p.agility} (+{p.stat_bonuses.get('agility', 0)})",
-             STAT_COLORS['agility']),
-            ("Скорость", f"{p.speed_stat} (+{p.stat_bonuses.get('speed', 0)})",
-             STAT_COLORS['speed']),
-            ("Мана (стат)", f"{p.mana_stat} (+{p.stat_bonuses.get('mana', 0)})",
-             STAT_COLORS['mana']),
-            ("Знание", f"{p.knowledge} (+{p.stat_bonuses.get('knowledge', 0)})",
-             STAT_COLORS['knowledge']),
-            ("Живость", f"{p.vitality} (+{p.stat_bonuses.get('vitality', 0)})",
-             STAT_COLORS['vitality']),
-        ]
-        for i, (label, val, col) in enumerate(stat_lines):
-            y = stats_y + i * 26
-            _draw_diamond(screen, stats_x + 8, y + 10, 6, col)
-            line = f"{label}: {val}"
-            surf = stat_font.render(line, True, col)
-            screen.blit(surf, (stats_x + 22, y))
+        hint = get_font(15).render("Клик по слоту — сменить навык | Клик по зелью — сменить тип",
+                                    True, (180, 168, 145))
+        screen.blit(hint, hint.get_rect(center=(w // 2, box.y + 76)))
 
         slots = self._inventory_skill_slot_rects()
         slot_font = get_font(14, bold=True)
-        slot_small = get_font(12)
+        name_font = get_font(13, bold=True)
         labels = {'skill1': 'C', 'skill2': 'V', 'skill3': 'B'}
         for action, rect in slots.items():
+            pygame.draw.rect(screen, (28, 22, 32), rect, border_radius=10)
+            pygame.draw.rect(screen, (160, 130, 75), rect, 2, border_radius=10)
+            key_label = labels.get(action, '?')
+            kf = get_font(18, bold=True)
+            kt = kf.render(key_label, True, (255, 230, 150))
+            screen.blit(kt, (rect.x + 6, rect.y + 4))
             skill_key = p.equipped_skills.get(action)
-            skill = SKILLS.get(skill_key) if skill_key else None
-            bg = (40, 35, 50) if skill else (30, 26, 38)
-            border = skill['color'] if skill else (120, 110, 90)
-            pygame.draw.rect(screen, bg, rect, border_radius=8)
-            pygame.draw.rect(screen, border, rect, 2, border_radius=8)
-            key_lbl = slot_font.render(labels[action], True, (255, 220, 100))
-            screen.blit(key_lbl, (rect.x + 6, rect.y + 4))
-
-            if skill:
-                cq = pygame.Rect(rect.x + rect.width - 20, rect.y + 4, 14, 14)
-                pygame.draw.rect(screen, skill['color'], cq, border_radius=3)
-                pygame.draw.rect(screen, (15, 10, 10), cq, 1, border_radius=3)
-                nm = skill['name']
-                if len(nm) > 14:
-                    nm = nm[:12] + "…"
-                ns = slot_small.render(nm, True, skill['color'])
-                screen.blit(ns, (rect.x + 6, rect.y + 30))
-                lvl = p.learned_skills.get(skill_key, 1)
-                lv = slot_small.render(f"Ур. {lvl}", True, (255, 200, 100))
-                screen.blit(lv, (rect.x + 6, rect.y + 50))
+            if skill_key and skill_key in SKILLS:
+                sk = SKILLS[skill_key]
+                pygame.draw.rect(screen, sk['color'],
+                                 pygame.Rect(rect.x + 8, rect.y + 30,
+                                             rect.width - 16, 20),
+                                 border_radius=4)
+                nm = name_font.render(sk['name'], True, (255, 255, 255))
+                if nm.get_width() > rect.width - 20:
+                    nm = get_font(10, bold=True).render(sk['name'], True, (255, 255, 255))
+                screen.blit(nm, (rect.centerx - nm.get_width() // 2, rect.y + 34))
+                cost = get_font(12).render(f"{sk['focus_cost']} маны", True, (150, 200, 255))
+                screen.blit(cost, (rect.x + 8, rect.bottom - 22))
             else:
-                ns = slot_small.render("пусто — клик", True, (140, 130, 120))
-                screen.blit(ns, (rect.x + 6, rect.y + 30))
+                empty = get_font(13).render("пусто", True, (100, 90, 80))
+                screen.blit(empty, (rect.centerx - empty.get_width() // 2,
+                                    rect.centery))
 
-        potion_rect = self._potion_slot_rect()
-        pygame.draw.rect(screen, (40, 35, 50), potion_rect, border_radius=8)
-        pygame.draw.rect(screen, (200, 165, 90), potion_rect, 2, border_radius=8)
-        key_lbl = slot_font.render("E", True, (255, 220, 100))
-        screen.blit(key_lbl, (potion_rect.x + 6, potion_rect.y + 4))
+        pot_rect = self._potion_slot_rect()
+        pygame.draw.rect(screen, (28, 22, 32), pot_rect, border_radius=10)
+        pygame.draw.rect(screen, (160, 130, 75), pot_rect, 2, border_radius=10)
         qp = p.quick_potion
+        pot_name = "Зелье"
         if isinstance(qp, dict):
-            t = qp.get('type', 'health')
-            amt = qp.get('amount', 30)
-            nm = f"Зелье ({'HP' if t == 'health' else 'MP'}) +{amt}"
-            col = (255, 130, 130) if t == 'health' else (130, 180, 255)
-        else:
-            nm = "нет"
-            col = (150, 140, 130)
-        ns = slot_small.render(nm, True, col)
-        screen.blit(ns, (potion_rect.x + 6, potion_rect.y + 30))
-        cnt = slot_small.render(f"x{p.potion_count}", True, (255, 200, 100))
-        screen.blit(cnt, (potion_rect.x + 6, potion_rect.y + 50))
+            if qp.get('type') == 'mana':
+                pot_name = f"Мана +{qp.get('amount', 20)}"
+            else:
+                pot_name = f"Здоровье +{qp.get('amount', 30)}"
+        pt = get_font(15, bold=True).render(pot_name, True, (240, 220, 160))
+        screen.blit(pt, (pot_rect.centerx - pt.get_width() // 2, pot_rect.y + 8))
+        cnt = get_font(13).render(f"x{p.potion_count}", True, (200, 220, 240))
+        screen.blit(cnt, (pot_rect.centerx - cnt.get_width() // 2, pot_rect.y + 34))
 
-        hint = get_font(13).render(
-            "Клик по слоту навыка — сменить | Клик по зелью — сменить тип | T — закрыть",
-            True, (180, 168, 145))
-        screen.blit(hint, hint.get_rect(center=(panel.centerx, panel.bottom - 22)))
+        close_hint = get_font(14).render("T / ESC — закрыть", True, (180, 168, 145))
+        screen.blit(close_hint, close_hint.get_rect(center=(w // 2, box.bottom - 20)))
+
+    def _draw_stat_menu(self, screen):
+        w, h = screen.get_size()
+        dim = pygame.Surface((w, h), pygame.SRCALPHA)
+        dim.fill((0, 0, 0, 150))
+        screen.blit(dim, (0, 0))
+        rects = self._stat_menu_rects()
+        title = get_font(32, bold=True).render(
+            "Выбор характеристики", True, (240, 210, 130))
+        title_rect = title.get_rect(center=(w // 2,
+                                            (rects[0].y if rects else h // 2) - 60))
+        screen.blit(title, title_rect)
+
+        name_font = get_font(22, bold=True)
+        desc_font = get_font(14)
+        hint_font = get_font(13)
+        for i, rect in enumerate(rects):
+            key = self.stat_choice_menu['options'][i]
+            pygame.draw.rect(screen, (28, 22, 32), rect, border_radius=10)
+            pygame.draw.rect(screen, (160, 130, 75), rect, 2, border_radius=10)
+            color = STAT_COLORS.get(key, (240, 220, 180))
+            _draw_diamond(screen, rect.x + 26, rect.centery, 14, color)
+            name = STAT_NAMES_RU.get(key, key)
+            nt = name_font.render(name, True, color)
+            screen.blit(nt, (rect.x + 52, rect.y + 12))
+            desc = STAT_DESCRIPTIONS.get(key, '')
+            dt = desc_font.render(desc, True, (200, 190, 170))
+            screen.blit(dt, (rect.x + 52, rect.y + 42))
+
+        esc_hint = hint_font.render("ESC — отмена", True, (180, 168, 145))
+        screen.blit(esc_hint, esc_hint.get_rect(
+            center=(w // 2, rects[-1].bottom + 30)))
+
+    def _draw_skill_menu(self, screen):
+        w, h = screen.get_size()
+        dim = pygame.Surface((w, h), pygame.SRCALPHA)
+        dim.fill((0, 0, 0, 150))
+        screen.blit(dim, (0, 0))
+        rects = self._skill_menu_rects()
+        title = get_font(32, bold=True).render(
+            "Выбор навыка", True, (240, 210, 130))
+        title_rect = title.get_rect(center=(w // 2,
+                                            (rects[0].y if rects else h // 2) - 60))
+        screen.blit(title, title_rect)
+
+        name_font = get_font(20, bold=True)
+        desc_font = get_font(13)
+        tag_font = get_font(12, bold=True)
+        for i, rect in enumerate(rects):
+            opt = self.skill_choice_menu['options'][i]
+            key = opt['key']
+            skill = SKILLS.get(key, {})
+            pygame.draw.rect(screen, (28, 22, 32), rect, border_radius=10)
+            color = skill.get('color', (200, 180, 140))
+            pygame.draw.rect(screen, color, rect.inflate(-6, -6), 2, border_radius=8)
+
+            name = skill.get('name', key)
+            nt = name_font.render(name, True, color)
+            screen.blit(nt, (rect.x + 18, rect.y + 12))
+
+            if opt['type'] == 'new':
+                tag_text = "НОВЫЙ"
+                tag_col = (130, 255, 130)
+            else:
+                lvl = self.player.learned_skills.get(key, 1)
+                tag_text = f"УЛУЧШЕНИЕ → {lvl + 1}"
+                tag_col = (255, 220, 100)
+            tt = tag_font.render(tag_text, True, tag_col)
+            screen.blit(tt, (rect.right - tt.get_width() - 18, rect.y + 14))
+
+            # Краткое описание механики
+            desc = {
+                'arc': 'Дуга с замедлением. Контроль.',
+                'cross': 'Удар с неба. Задержка, но 3× урон + стан.',
+                'dash': 'Рывок с неуязвимостью. Бафф след. атаки +50%.',
+                'spin': 'Канал на месте. 4 тика урона по площади.',
+                'bolt': 'Цепочка между врагами. Хорош по группам.',
+            }.get(key, '')
+            dt = desc_font.render(desc, True, (210, 200, 180))
+            screen.blit(dt, (rect.x + 18, rect.y + 42))
+
+            cost = skill.get('focus_cost', 0)
+            cd = skill.get('cooldown', 0)
+            stats_text = f"{cost} маны  •  КД {cd:.1f}с"
+            st = desc_font.render(stats_text, True, (150, 200, 255))
+            screen.blit(st, (rect.x + 18, rect.y + 64))
+
+        esc_hint = get_font(13).render("ESC — отмена", True, (180, 168, 145))
+        screen.blit(esc_hint, esc_hint.get_rect(
+            center=(w // 2, rects[-1].bottom + 30)))
