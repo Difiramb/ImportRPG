@@ -1,5 +1,6 @@
 import pygame
 import sys
+import os
 from settings import Settings
 from states import SplashState
 
@@ -48,4 +49,6 @@ class Game:
 
 
 if __name__ == "__main__":
+    if getattr(sys, 'frozen', False):
+        os.chdir(os.path.dirname(sys.executable))
     Game().run()

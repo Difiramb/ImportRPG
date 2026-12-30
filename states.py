@@ -107,6 +107,9 @@ class MenuState(BaseState):
         self.time = 0.0
         w, h = game.screen.get_size()
         self.background = _make_blurred_background((w, h))
+        import audio
+        audio.init_audio()
+        audio.play_category('menu', self.game.settings.music_volume)
 
         self.title_surf = get_font(72, bold=True).render("Ильинские Бродилки", True, (240, 210, 130))
         self.title_shadow = get_font(72, bold=True).render("Ильинские Бродилки", True, (20, 15, 10))
@@ -143,6 +146,14 @@ class MenuState(BaseState):
         screen.blit(overlay, (0, 0))
 
         w, h = screen.get_size()
+        pygame.draw.rect(screen, (160, 130, 80), (24, 24, w-48, h-48), 2, border_radius=22)
+        pygame.draw.rect(screen, (80, 95, 120), (31, 31, w-62, h-62), 1, border_radius=18)
+        for i in range(28):
+            px = int((i*137 + self.time*(8+i%3)) % w)
+            py = int((i*79 - self.time*(12+i%4)) % h)
+            pygame.draw.circle(screen, (125+i%3*20, 145+i%4*15, 170+i%3*20), (px, py), 1+i%2)
+        subtitle = get_font(18).render('Путь сквозь сто волн', True, (195, 205, 220))
+        screen.blit(subtitle, subtitle.get_rect(center=(w//2, 235)))
         angle = math.sin(self.time * 1.5) * 5
         bob = math.sin(self.time * 2.0) * 4
 
@@ -195,7 +206,7 @@ class SettingsState(BaseState):
         self.fullscreen_rect = pygame.Rect(cx - 250, fullscreen_y, 500, row_h)
 
         self.rebinding = None
-        self.action_order = ["up", "down", "left", "right", "attack",
+        self.action_order = ["up", "down", "left", "right", "attack", "block",
                              "skill1", "skill2", "skill3", "save", "ui_toggle"]
         self.key_rows = []
         y = rows_start_y
@@ -368,8 +379,22 @@ class SaveSelectState(BaseState):
             self.message = "Герой этого сохранения погиб — слот можно только удалить"
             self.message_timer = 2.0
             return
-        from game_state import GameState
-        self.next_state = GameState(self.game, slot_index=i, save_data=data)
+        if data.get('game_mode') == 'waves' and 'waves' in data:
+            from wave_mode import WaveState
+            self.next_state = WaveState(self.game, slot_index=i, save_data=data)
+        elif 'chapter1' in data and data.get('act0', {}).get('completed'):
+            from chapter_one import ChapterOneState
+            self.next_state = ChapterOneState(self.game, slot_index=i, save_data=data)
+        elif 'act0' in data:
+            if data['act0'].get('stage') in ('corridor', 'farewell', 'complete'):
+                from act_corridor import CorridorState
+                self.next_state = CorridorState(self.game, slot_index=i, save_data=data)
+            else:
+                from act_zero import ActZeroState
+                self.next_state = ActZeroState(self.game, slot_index=i, save_data=data)
+        else:
+            from game_state import GameState
+            self.next_state = GameState(self.game, slot_index=i, save_data=data)
 
     def _delete_slot(self, i):
         saves.delete_slot(i)
@@ -494,7 +519,9 @@ class SaveSelectState(BaseState):
                 else:
                     pct = int(round(data.get("progress", 0)))
                     pr_font = get_font(20, bold=True)
-                    pr_txt = pr_font.render(f"Прогресс: {pct}%", True, (255, 220, 130))
+                    progress_text = (f"Волна: {data.get('waves', {}).get('wave', 1)}"
+                                     if data.get('game_mode') == 'waves' else f"Прогресс: {pct}%")
+                    pr_txt = pr_font.render(progress_text, True, (255, 220, 130))
                     screen.blit(pr_txt, pr_txt.get_rect(right=right_x, top=rect.y + 22))
 
                     lvl_font = get_font(15)
@@ -636,6 +663,8 @@ class AvatarCreateState(BaseState):
 
         self.name_text = ""
         self.name_active = True
+        self.game_mode = 'story'
+        self.difficulty = 'normal'
 
         self.palettes = {
             'hair': HAIR_COLORS,
@@ -658,6 +687,8 @@ class AvatarCreateState(BaseState):
         ]
 
         self.name_rect = pygame.Rect(self.panel_x, 140, 420, 44)
+        self.mode_rect = pygame.Rect(self.panel_x, 430, 420, 45)
+        self.difficulty_rect = pygame.Rect(self.panel_x, 484, 420, 45)
 
         self.arrow_rects = {}
         for idx, (key, label) in enumerate(self.row_order):
@@ -680,10 +711,12 @@ class AvatarCreateState(BaseState):
         app = self._current_appearance()
         name = self.name_text.strip() or "Герой"
         data = saves.default_save(name, app)
+        data['game_mode'] = self.game_mode
+        data['difficulty'] = self.difficulty
         saves.save_slot(self.slot_index, data)
-        from game_state import GameState
-        self.next_state = GameState(self.game, slot_index=self.slot_index,
-                                    save_data=data)
+        from act_zero import ActZeroState
+        self.next_state = ActZeroState(self.game, slot_index=self.slot_index,
+                                       save_data=data)
 
     def _cycle(self, key, delta):
         n = len(self.palettes[key])
@@ -711,6 +744,13 @@ class AvatarCreateState(BaseState):
             else:
                 self.name_active = False
 
+            if self.mode_rect.collidepoint(event.pos):
+                self.game_mode = 'waves' if self.game_mode == 'story' else 'story'
+                return
+            if self.difficulty_rect.collidepoint(event.pos):
+                choices = ('easy', 'normal', 'hard')
+                self.difficulty = choices[(choices.index(self.difficulty) + 1) % len(choices)]
+                return
             for key, (lrect, rrect) in self.arrow_rects.items():
                 if lrect.collidepoint(event.pos):
                     self._cycle(key, -1)
@@ -817,6 +857,13 @@ class AvatarCreateState(BaseState):
                     pts = [(cxr - 5, cyr - 8), (cxr + 5, cyr), (cxr - 5, cyr + 8)]
                 pygame.draw.polygon(screen, (245, 230, 200), pts)
 
+        difficulty = {'easy': 'Лёгкая', 'normal': 'Обычная', 'hard': 'Сложная'}[self.difficulty]
+        for rect, text in ((self.mode_rect, 'Режим: ' + ('Сюжет' if self.game_mode == 'story' else 'Волны')),
+                           (self.difficulty_rect, 'Сложность волн: ' + difficulty)):
+            pygame.draw.rect(screen, (32, 28, 44), rect, border_radius=8)
+            pygame.draw.rect(screen, (180, 150, 80), rect, 2, border_radius=8)
+            label = row_font.render(text + '  ↻', True, (240, 220, 165))
+            screen.blit(label, (rect.x + 12, rect.centery - label.get_height() // 2))
         self.back_button.draw(screen)
         self.create_button.draw(screen)
 

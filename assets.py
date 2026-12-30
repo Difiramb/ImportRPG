@@ -1,10 +1,11 @@
 import os
+import sys
 import pygame
 
 _fonts = {}
 _sprites = {}
 _tinted_cache = {}
-_FONT_PATH = os.path.join("fonts", "Gabriela-Regular.ttf")
+_FONT_PATH = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(__file__)), "fonts", "Gabriela-Regular.ttf")
 
 
 def get_font(size, bold=False):
@@ -219,8 +220,8 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
 
         # 2) ПЛАЩ ПОВЕРХ спины — рисуется ПОСЛЕ халата, поэтому виден
         #    Широкий плащ: перекрывает спину от плеч до колен
-        cloak_color = coat_sh
-        cloak_dark = coat_d
+        cloak_color = _mix(coat_sh, clothes_d, .24)
+        cloak_dark = _shade(cloak_color, .72)
         # Левая половина плаща
         pygame.draw.polygon(surf, cloak_color, [
             (tx - 2, ty + 4),
@@ -252,6 +253,11 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
         # Блик по центру плаща (объём)
         pygame.draw.line(surf, _lighten(cloak_color, 0.25),
                          (tx + 11, ty + 8), (tx + 11, ty + 22), 1)
+        sway = (-2 if frame == 1 else 2) if walking else 0
+        pygame.draw.lines(surf, coat, False, [(tx-1, ty+6), (tx+2+sway, ty+22),
+                                             (tx+6+sway, ty+25)], 2)
+        pygame.draw.lines(surf, coat, False, [(tx+25, ty+6), (tx+22+sway, ty+22),
+                                             (tx+18+sway, ty+25)], 2)
 
     # Руки
     arm = 0
@@ -285,7 +291,8 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
         pygame.draw.ellipse(surf, skin, (hx, hy, 20, 17))
         pygame.draw.circle(surf, skin_sh, (hx - 1, hy + 8), 3)
         pygame.draw.circle(surf, skin_sh, (hx + 21, hy + 8), 3)
-        pygame.draw.ellipse(surf, stubble, (hx + 1, hy + 10, 18, 7))
+        pygame.draw.polygon(surf, stubble, [(hx+1,hy+10), (hx+19,hy+10),
+                                          (hx+16,hy+18), (hx+4,hy+18)])
         pygame.draw.ellipse(surf, skin, (hx + 3, hy + 4, 14, 9))
         pygame.draw.line(surf, _shade(stubble, 0.75),
                          (hx + 8, hy + 14), (hx + 12, hy + 14), 1)
@@ -355,6 +362,11 @@ def _make_player(direction='down', frame=0, state='idle', app=None):
                             [(hx + 18, hy - 1), (hx + 22, hy - 5),
                              (hx + 16, hy - 4)])
 
+    if direction in ('left', 'right'):
+        narrow = pygame.transform.smoothscale(surf, (46, H))
+        result = pygame.Surface((W, H), pygame.SRCALPHA)
+        result.blit(narrow, (5, 0))
+        surf = result
     return surf
 
 

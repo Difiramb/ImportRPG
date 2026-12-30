@@ -9,7 +9,8 @@ DEFAULT_KEYBINDS = {
     "down": "s",
     "left": "a",
     "right": "d",
-    "attack": "mouse_right",
+    "attack": "mouse_left",
+    "block": "mouse_right",
     "skill1": "c",
     "skill2": "v",
     "skill3": "b",
@@ -116,6 +117,9 @@ class Settings:
                 self.sound_volume = float(data.get("sound_volume", 0.5))
                 self.fullscreen = bool(data.get("fullscreen", True))
                 kb = data.get("keybinds", {})
+                if 'block' not in kb and kb.get('attack') == 'mouse_right':
+                    kb['attack'] = 'mouse_left'
+                    kb['block'] = 'mouse_right'
                 for k in DEFAULT_KEYBINDS:
                     if k in kb and isinstance(kb[k], str):
                         self.keybinds[k] = kb[k]

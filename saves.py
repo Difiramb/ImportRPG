@@ -81,6 +81,7 @@ def default_save(name, appearance):
         "created": time.time(),
         "chapter": "Акт 0 — Пробуждение",
         "progress": 0,
+        "act0": {"stage": "intro", "dialogue_index": 0, "completed": False},
         "gold": 0,
         "level": 1,
         "xp": 0,
